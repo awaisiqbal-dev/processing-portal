@@ -1,0 +1,38 @@
+# Exclude local backup copies, spreadsheets, and temporary scratch folders from Git
+database/
+database_copy/
+database_copy.zip
+database_for_bot_training/
+database_for_bot_training.zip
+scratch/
+backups/
+*.xlsx
+*.docx
+~$*
+Central_Database_Integration_Questionnaire_Filled.pdf
+portal/app/portal.sqlite.bak_before_sheet_import
+portal/app/__pycache__/
+portal/uploads/cache/*
+
+# Exclude all generated credentials files (never commit credentials to git)
+credentials_*.txt
+*credentials*
+*.secret
+
+# Explicitly INCLUDE the active SQLite database for Private GitHub -> Railway deployment
+# (removed for public copy) portal.sqlite stays ignored
+
+storage_secure/
+
+portal/storage_secure/
+*.csv
+
+# --- Public portfolio copy: real data is NEVER committed ---
+portal/app/portal.sqlite
+portal/app/portal.sqlite-*
+Portal_Login_Credentials.pdf
+Processing_Portal_Live_Handout.pdf
+portal/app/migrations/seed_006_multi_country.json
+portal/app/migrations/data_017_sheets_11nov.json
+portal/uploads/documents/*
+!portal/uploads/documents/.gitkeep

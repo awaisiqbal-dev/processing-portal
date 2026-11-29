@@ -1,0 +1,25 @@
+# Ignore backup copies, spreadsheets, temporary folders, and credentials during Railway deployment
+# Note: In production Railway mounts /data persistent volume for portal.sqlite and uploads
+database/
+database_copy/
+database_copy.zip
+database_for_bot_training/
+database_for_bot_training.zip
+scratch/
+backups/
+*.xlsx
+*.docx
+~$*
+Central_Database_Integration_Questionnaire_Filled.pdf
+portal/app/portal.sqlite.bak_before_sheet_import
+portal/app/__pycache__/
+portal/uploads/cache/*
+.git/
+.env*
+credentials_*.txt
+*credentials*
+*.secret
+
+storage_secure/
+portal/storage_secure/
+*.csv
