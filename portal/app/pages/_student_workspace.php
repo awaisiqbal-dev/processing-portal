@@ -21,7 +21,8 @@ $wsFlags = country_flags_map();
 $wsStaffForStage = array_merge($wsOpts['frontend'], $wsOpts['backend']);
 usort($wsStaffForStage, fn($a, $b) => strcasecmp($a['name'], $b['name']));
 $wsStaffForStage = array_values(array_column($wsStaffForStage, null, 'id'));
-$wsFieldLabel = ASSIGNMENT_FIELDS;
+$wsFieldLabel = ASSIGNMENT_FIELDS + ['country' => 'Country'];
+$wsHome = $wsCanAssign ? staff_home_countries() : [];
 $wsCountry = trim((string)($r['country'] ?? ''));
 $wsPendingHours = !empty($r['pending_since']) ? (int)floor((time() - (strtotime((string)$r['pending_since']) ?: time())) / 3600) : null;
 ?>
@@ -98,22 +99,43 @@ $wsPendingHours = !empty($r['pending_since']) ? (int)floor((time() - (strtotime(
   <div class="ws-card" id="assignments">
     <div class="ws-card-h"><span class="eyebrow">Assignments</span><?php if ($wsHistory): ?><a class="small" href="#assignment-history">History (<?= count($wsHistory) ?>)</a><?php endif; ?></div>
     <ul class="assign-list">
+      <?php if (is_single_officer_country($wsCountry)): ?>
+      <li><span class="tag-be">PO</span><span class="muted">Processing Officer</span><b><?= h($wsNames[$wsBe] ?? 'Not assigned') ?></b></li>
+      <?php else: ?>
       <li><span class="tag-fe">FE</span><span class="muted">Front-End Officer</span><b><?= h($wsNames[$wsFe] ?? ($r['frontend_officer_name'] ?: 'Not assigned')) ?></b></li>
       <li><span class="tag-be">BE</span><span class="muted">Back-End Officer</span><b><?= h($wsNames[$wsBe] ?? 'Not assigned') ?></b></li>
+      <?php endif; ?>
       <li><span class="tag-cn">CN</span><span class="muted">Counselor</span><b><?= h($r['counselor'] ?: ($wsNames[$wsCn] ?? 'Not assigned')) ?></b></li>
       <li><span class="tag-pm">PM</span><span class="muted">PMS Lead</span><b><?= h($wsNames[$wsPms] ?? 'Not assigned') ?></b></li>
     </ul>
     <?php if ($wsCanAssign): ?>
       <details class="ws-edit no-print">
         <summary class="btn sm">Change assignments</summary>
-        <form method="post" class="stack" style="margin-top:10px;">
+        <form method="post" class="stack" style="margin-top:10px;" data-country-move data-single="<?= h(implode('|', single_officer_country_names())) ?>">
           <?= csrf_field() ?><input type="hidden" name="action" value="change_assignment"><input type="hidden" name="id" value="<?= (int)$id ?>">
-          <label class="f"><span>Front-End Officer</span><select name="frontend_officer_id" data-searchable="Search…"><option value="0">Not assigned</option><?php foreach ($wsOpts['frontend'] as $o): ?><option value="<?= (int)$o['id'] ?>" <?= (int)$o['id'] === $wsFe ? 'selected' : '' ?>><?= h($o['name']) ?></option><?php endforeach; ?></select></label>
-          <label class="f"><span>Back-End Officer</span><select name="officer_id" data-searchable="Search…"><option value="0">Not assigned</option><?php foreach ($wsOpts['backend'] as $o): ?><option value="<?= (int)$o['id'] ?>" <?= (int)$o['id'] === $wsBe ? 'selected' : '' ?>><?= h($o['name']) ?></option><?php endforeach; ?></select></label>
+          <label class="f"><span>Country (process)</span><select name="move_country" data-country-select data-current="<?= h($wsCountry) ?>">
+            <?php if ($wsCountry === ''): ?><option value="">Not set</option><?php endif; ?>
+            <?php foreach (array_unique(array_merge(portal_countries(), $wsCountry !== '' ? [$wsCountry] : [])) as $wc): ?><option value="<?= h($wc) ?>" <?= strcasecmp($wc, $wsCountry) === 0 ? 'selected' : '' ?>><?= h($wc) ?></option><?php endforeach; ?>
+          </select><small class="muted" data-country-hint>Change it when the student moves to another country's process — they then show only under that country.</small></label>
+          <label class="f" data-fe-row><span>Front-End Officer</span><select name="frontend_officer_id" data-searchable="Search…"><option value="0">Not assigned</option><?php foreach ($wsOpts['frontend'] as $o): ?><option value="<?= (int)$o['id'] ?>" data-country="<?= h($wsHome[(int)$o['id']] ?? '') ?>" <?= (int)$o['id'] === $wsFe ? 'selected' : '' ?>><?= h($o['name']) ?></option><?php endforeach; ?></select></label>
+          <label class="f"><span data-be-label data-two="Back-End Officer" data-one="Processing Officer">Back-End Officer</span><select name="officer_id" data-searchable="Search…"><option value="0">Not assigned</option><?php foreach (is_single_officer_country($wsCountry) ? $wsStaffForStage : $wsOpts['backend'] as $o): /* China: any officer can be the Processing Officer */ ?><option value="<?= (int)$o['id'] ?>" data-country="<?= h($wsHome[(int)$o['id']] ?? '') ?>" <?= (int)$o['id'] === $wsBe ? 'selected' : '' ?>><?= h($o['name']) ?></option><?php endforeach; ?></select></label>
           <label class="f"><span>Counselor</span><select name="assigned_counselor_id" data-searchable="Search counselor…"><option value="0">Not assigned</option><?php foreach ($wsOpts['counselor'] as $o): ?><option value="<?= (int)$o['id'] ?>" <?= (int)$o['id'] === $wsCn ? 'selected' : '' ?>><?= h($o['name']) ?></option><?php endforeach; ?></select></label>
           <label class="f"><span>PMS Lead</span><select name="assigned_pms_lead_id"><option value="0">Not assigned</option><?php foreach ($wsOpts['pms_lead'] as $o): ?><option value="<?= (int)$o['id'] ?>" <?= (int)$o['id'] === $wsPms ? 'selected' : '' ?>><?= h($o['name']) ?></option><?php endforeach; ?></select></label>
           <label class="f"><span>Reason (kept in history)</span><input name="assignment_note" maxlength="200" placeholder="e.g. Workload balancing, officer on leave"></label>
           <div><button class="btn primary sm" type="submit">Save assignments</button></div>
+        </form>
+      </details>
+    <?php elseif (is_frontend_officer($u) && empty($viewOnly) && !is_single_officer_country($wsCountry)): /* Front-End officer: give the student to another Front-End officer of this country */ ?>
+      <details class="ws-edit no-print">
+        <summary class="btn sm">Change Front-End officer</summary>
+        <form method="post" class="stack" style="margin-top:10px;">
+          <?= csrf_field() ?><input type="hidden" name="action" value="change_frontend"><input type="hidden" name="id" value="<?= (int)$id ?>">
+          <label class="f"><span>Front-End Officer<?= $wsCountry !== '' ? ' (' . h($wsCountry) . ')' : '' ?></span><select name="frontend_officer_id" data-searchable="Search…">
+            <?php if (!$wsFe): ?><option value="">Not assigned</option><?php endif; ?>
+            <?php foreach (frontend_choices($u, $wsCountry) as $o): ?><option value="<?= (int)$o['id'] ?>" <?= (int)$o['id'] === $wsFe ? 'selected' : '' ?>><?= h($o['name']) ?><?= (int)$o['id'] === (int)$u['id'] ? ' (you)' : '' ?></option><?php endforeach; ?>
+          </select><small class="muted">If you give it to someone else, the student moves to their portal.</small></label>
+          <label class="f"><span>Reason (kept in history)</span><input name="assignment_note" maxlength="200" placeholder="e.g. Nimra handles this student's documents"></label>
+          <div><button class="btn primary sm" type="submit">Save</button></div>
         </form>
       </details>
     <?php endif; ?>
@@ -154,7 +176,7 @@ $wsPendingHours = !empty($r['pending_since']) ? (int)floor((time() - (strtotime(
               <span>👤 <?= h($st['assigned_name'] ?: 'Unassigned') ?></span>
               <?php if (!$st['is_auto'] && $st['updated_at']): ?><span class="muted">Updated <?= h(time_ago((string)$st['updated_at'])) ?><?= $st['updated_by_name'] ? ' by ' . h($st['updated_by_name']) : '' ?></span><?php endif; ?>
             </div>
-            <?php if ($st['key'] === 'payment'): ?><div class="chip-row"><?php foreach (student_payments($r) as $pp): ?><a class="doc-chip <?= $pp['status'] === 'Received' ? 'is-ok' : '' ?>" href="#payments"><?= ordinal_label((int)$pp['installment_no']) ?> · <?= $pp['status'] === 'Received' ? '✓ received' : h(strtolower($pp['status'])) ?></a><?php endforeach; ?></div><?php endif; ?>
+            <?php if ($st['key'] === 'payment'): ?><div class="chip-row"><?php foreach (student_payments($r) as $pp): ?><a class="doc-chip <?= $pp['status'] === 'Received' ? 'is-ok' : '' ?>" href="#payments"><?= h(payment_name((int)$pp['installment_no'], $wsCountry)) ?> · <?= $pp['status'] === 'Received' ? '✓ received' : h(strtolower($pp['status'])) ?></a><?php endforeach; ?></div><?php endif; ?>
             <?php if (!empty($st['notes'])): ?><div class="stage-notes"><?= nl2br(h($st['notes'])) ?></div><?php endif; ?>
           </div>
         </div>
@@ -207,6 +229,7 @@ $wsPendingHours = !empty($r['pending_since']) ? (int)floor((time() - (strtotime(
 $wsPays = student_payments($r);
 $wsPaySum = payment_summary($wsPays);
 $wsNextPay = count($wsPays) + 1;
+$wsNamedPay = named_payments($wsCountry);   // China: Initial + Final only
 // ---------- Meeting recording ----------
 $wsRec = meeting_recording_state($r);
 $wsVideo = trim((string)($r['meeting_video_path'] ?? ''));
@@ -223,9 +246,9 @@ $wsPayTone = ['Received' => 'ok', 'Partially received' => 'warn', 'Waived' => 'a
       <?php foreach ($wsPays as $p): $n = (int)$p['installment_no']; $tone = $wsPayTone[$p['status']] ?? 'bad'; ?>
         <div class="pay-row tone-<?= $tone ?>">
           <div class="pay-top">
-            <span class="pay-no"><?= ordinal_label($n) ?></span>
+            <span class="pay-no"><?= h(payment_name($n, $wsCountry)) ?></span>
             <div class="pay-text">
-              <b><?= ordinal_label($n) ?> payment</b>
+              <b><?= h(payment_name($n, $wsCountry)) ?> payment</b>
               <span class="pill sm <?= $tone ?>"><?= $p['status'] === 'Received' ? '✓ Received' : h($p['status']) ?></span>
               <div class="small muted">
                 <?= $p['amount'] ? 'Amount ' . h(is_numeric(str_replace(',', '', (string)$p['amount'])) ? number_format((float)str_replace(',', '', (string)$p['amount'])) : $p['amount']) : 'No amount' ?>
@@ -237,7 +260,7 @@ $wsPayTone = ['Received' => 'ok', 'Partially received' => 'warn', 'Waived' => 'a
             </div>
             <?php if ($wsCanStage): ?><div class="pay-actions no-print">
               <button type="button" class="btn sm" data-toggle-next>Update</button>
-              <?php if ($n > 3): ?><form method="post" onsubmit="return confirm('Remove the <?= ordinal_label($n) ?> payment?')"><?= csrf_field() ?><input type="hidden" name="action" value="delete_payment"><input type="hidden" name="id" value="<?= (int)$id ?>"><input type="hidden" name="installment_no" value="<?= $n ?>"><button class="btn sm danger-ghost" type="submit" title="Remove this payment (only 4th and later can be removed)">✕ Remove</button></form><?php endif; ?>
+              <?php if ($n > ($wsNamedPay ? count($wsNamedPay) : 3)): ?><form method="post" onsubmit="return confirm('Remove the <?= h(payment_name($n, $wsCountry)) ?> payment?')"><?= csrf_field() ?><input type="hidden" name="action" value="delete_payment"><input type="hidden" name="id" value="<?= (int)$id ?>"><input type="hidden" name="installment_no" value="<?= $n ?>"><button class="btn sm danger-ghost" type="submit" title="Remove this payment (only 4th and later can be removed)">✕ Remove</button></form><?php endif; ?>
             </div><?php endif; ?>
           </div>
           <?php if ($wsCanStage): ?>
@@ -254,13 +277,13 @@ $wsPayTone = ['Received' => 'ok', 'Partially received' => 'warn', 'Waived' => 'a
               <label class="f"><span>Method</span><select name="pay_method"><option value="">—</option><?php foreach (PAYMENT_METHODS as $pm): ?><option <?= ($p['method'] ?? '') === $pm ? 'selected' : '' ?>><?= h($pm) ?></option><?php endforeach; ?></select></label>
               <label class="f wide"><span>Note</span><input name="pay_note" maxlength="500" value="<?= h($p['note'] ?? '') ?>" placeholder="Receipt no., who paid, anything to remember"></label>
             </div>
-            <div><button class="btn primary sm" type="submit">Save <?= ordinal_label($n) ?> payment</button></div>
+            <div><button class="btn primary sm" type="submit">Save <?= h(payment_name($n, $wsCountry)) ?> payment</button></div>
           </form>
           <?php endif; ?>
         </div>
       <?php endforeach; ?>
     </div>
-    <?php if ($wsCanStage && $wsNextPay <= 12): ?>
+    <?php if ($wsCanStage && $wsNextPay <= 12 && !$wsNamedPay): ?>
       <form method="post" class="no-print" style="margin-top:8px">
         <?= csrf_field() ?><input type="hidden" name="action" value="save_payment"><input type="hidden" name="id" value="<?= (int)$id ?>"><input type="hidden" name="installment_no" value="<?= $wsNextPay ?>"><input type="hidden" name="pay_status" value="Pending">
         <button class="btn sm" type="submit">+ Add <?= ordinal_label($wsNextPay) ?> payment</button>

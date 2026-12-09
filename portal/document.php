@@ -44,6 +44,12 @@ if (!$s) {
     exit('Student record not found or access denied.');
 }
 
+// ?embed=1: shown inside the portal's own OCR check page (side by side with the details) — allowed only from this site
+if (($_GET['embed'] ?? '') === '1' && $u['role'] !== 'student' && !headers_sent()) {
+    header('X-Frame-Options: SAMEORIGIN');
+    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'self'; frame-ancestors 'self'; base-uri 'self'");
+}
+
 // 1. A direct Google Drive file ID (?fid=...) is served only when it is one of THIS student's own mapped documents
 //    (student_documents / custom_documents hold it as gdrive:<fid>); any other Drive file is refused.
 if ($directFid !== '') {

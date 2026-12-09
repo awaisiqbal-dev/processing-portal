@@ -23,7 +23,7 @@ const UR_CRITERIA = ['status' => 'Admission status', 'application_opening_date' 
 const UR_EDIT_FIELDS = ['name', 'degree_level', 'field', 'language', 'application_opening_date', 'deadline', 'apply_link', 'portal_name',
                         'apply_fee', 'cgpa_required', 'status', 'english_required', 'requirements_text', 'notes'];
 const UR_BATCH = 8;            // programmes read per background step
-const UR_FETCH_TIMEOUT = 15;   // seconds per page
+const UR_FETCH_TIMEOUT = 25;   // seconds per page (some university sites are slow from abroad)
 const UR_MAX_BYTES = 2500000;  // stop reading a page after ~2.5 MB
 
 // ---------------------------------------------------------------- access
@@ -155,7 +155,7 @@ function reader_fetch(string $url, array $opt = []): array {
     $post = $opt['post'] ?? null;
     $share = curl_share_init();
     curl_share_setopt($share, CURLSHOPT_SHARE, CURL_LOCK_DATA_COOKIE);   // cookies kept across redirects, like a browser
-    $try = 0; $insecure = false;
+    $try = 0; $insecure = false; $retried = false;
     for ($hop = 0; $hop < 6; $hop++) {
         $t = reader_safe_target($url);
         if (!$t) return ['status' => null, 'alive' => false, 'blocked' => false, 'wait' => 0, 'html' => '', 'url' => $url, 'error' => 'not a public web address'];
@@ -172,7 +172,7 @@ function reader_fetch(string $url, array $opt = []): array {
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => false, CURLOPT_FOLLOWLOCATION => false, CURLOPT_HEADER => false,
-            CURLOPT_TIMEOUT => UR_FETCH_TIMEOUT, CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_TIMEOUT => UR_FETCH_TIMEOUT, CURLOPT_CONNECTTIMEOUT => 15,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             CURLOPT_RESOLVE => [$host . ':' . $port . ':' . $ip],           // connect only to the address that was checked
             CURLOPT_ENCODING => '', CURLOPT_USERAGENT => $ua, CURLOPT_HTTPHEADER => $headers,
@@ -191,6 +191,7 @@ function reader_fetch(string $url, array $opt = []): array {
         curl_close($ch);
         if ($code === 0 && in_array($errno, [35, 51, 58, 60], true) && !$insecure) { $insecure = true; $hop--; continue; }   // old/odd certificate: read anyway (read-only)
         if ($code >= 300 && $code < 400 && $next !== '') { reader_host_done($site, $code, false); $url = $next; $post = null; continue; }
+        if ($code === 0 && !$retried && in_array($errno, [6, 7, 28, 52, 56], true)) { $retried = true; $hop--; usleep(1500000); continue; }   // slow / dropped once: try again
         if ($err !== '' && $code === 0) { reader_host_done($site, null, false); return ['status' => null, 'alive' => false, 'blocked' => false, 'wait' => 0, 'html' => '', 'url' => $url, 'error' => $err]; }
         if (reader_is_block($code, $buf) || $code === 403) {
             if ($try === 0 && $code === 403) { $try = 1; reader_host_done($site, $code, false); $hop--; continue; }   // one more try looking like another browser
@@ -374,25 +375,62 @@ function reader_web_search(string $query, int $limit = 8): array {
     return $out;
 }
 /**
- * Find the official admissions / apply page of a programme: AI first (when a key is set), then a web search limited to
- * the university's own website. Only a page on the university's domain that really opens is accepted.
+ * Ask Gemini to look the programme up WITH Google Search (grounding) and return the official page.
+ * Returns candidate URLs (what it answered + the pages Google showed it). Empty when no key / not available.
+ */
+function reader_ai_search_links(array $p, array $uni, string $domain, string $country, string $level): array {
+    if (!function_exists('assistant_keys')) require_once APP . '/assistant.php';
+    $GLOBALS['ASSISTANT_KEYS_FIRST'] = reader_keys();
+    try {
+        if (!assistant_keys()) return [];
+        $prompt = "Search the web and find the official page on the university's own website where international students read the admission requirements "
+            . "or apply for this programme. Answer with the URL(s) only, best first, one per line. Only pages on the university's own website"
+            . ($domain ? " ($domain)" : '') . " — no ranking, portal or agency sites.\n\nProgramme: " . $p['name'] . " ($level)\nUniversity: " . $uni['name'] . "\nCountry: " . $country;
+        $body = ['contents' => [['role' => 'user', 'parts' => [['text' => $prompt]]]], 'tools' => [['google_search' => new stdClass()]],
+                 'generationConfig' => assistant_gen_config(['temperature' => 0, 'maxOutputTokens' => 400], 0)];
+        $res = gemini_request($body, 30);
+        if (!$res[0]) return [];
+        $cand = $text = [];
+        foreach ($res[1]['candidates'][0]['content']['parts'] ?? [] as $part) if (isset($part['text']) && empty($part['thought'])) $text[] = $part['text'];
+        if (preg_match_all('#https?://[^\s<>"\')\]]+#i', implode("\n", $text), $m)) foreach ($m[0] as $u) $cand[] = rtrim($u, '.,;:');
+        foreach ($res[1]['candidates'][0]['groundingMetadata']['groundingChunks'] ?? [] as $ch) if (!empty($ch['web']['uri'])) $cand[] = (string)$ch['web']['uri'];
+        return array_values(array_unique($cand));
+    } catch (Throwable) { return []; }
+    finally { $GLOBALS['ASSISTANT_KEYS_FIRST'] = null; }
+}
+
+/**
+ * Find the official admissions / apply page of a programme:
+ *   1. Gemini with Google Search (when a Gemini key is set — this is what finds most links),
+ *   2. Gemini from its own knowledge,
+ *   3. a keyless web search (DuckDuckGo — often blocks servers, so it rarely helps on its own).
+ * Only a page on the university's own domain that really opens is accepted.
  */
 function reader_discover_link(array $p, array $uni): ?string {
     $domain = reader_uni_domain($uni);
     $country = (string)(q('SELECT name FROM ur_countries WHERE code = ?', [$p['country_code']])->fetchColumn() ?: '');
     $level = ($p['degree_level'] ?? '') === 'BACHELOR' ? "Bachelor's" : "Master's";
-    $candidates = [];
-    $j = reader_ai_json("Give the official web page where international students read the admission requirements or apply for this programme. Return ONLY JSON: {\"url\": \"https://...\"} or {\"url\": null} if you are not sure. "
-        . "The URL must be on the university's own website" . ($domain ? " ($domain)" : '') . ". No ranking or agency sites.\n\nProgramme: " . $p['name'] . " ($level)\nUniversity: " . $uni['name'] . "\nCountry: " . $country, 200);
-    if (!empty($j['url']) && is_string($j['url'])) $candidates[] = trim($j['url']);
-    $q = trim($uni['name'] . ' ' . $p['name'] . ' ' . $level . ' admission requirements apply' . ($domain ? ' site:' . $domain : ' ' . $country));
-    foreach (reader_web_search($q) as $u) $candidates[] = $u;
-    $agg = '/mastersportal|bachelorsportal|studyportals|findamasters|topuniversities|timeshighereducation|wikipedia|linkedin|facebook|instagram|youtube|twitter|x\.com|reddit|quora|shiksha|leverage|yocket|universityliving/i';
-    foreach (array_slice(array_values(array_unique($candidates)), 0, 6) as $c) {
+    $candidates = reader_ai_search_links($p, $uni, $domain, $country, $level);
+    if (!$candidates) {
+        $j = reader_ai_json("Give the official web page where international students read the admission requirements or apply for this programme. Return ONLY JSON: {\"url\": \"https://...\"} or {\"url\": null} if you are not sure. "
+            . "The URL must be on the university's own website" . ($domain ? " ($domain)" : '') . ". No ranking or agency sites.\n\nProgramme: " . $p['name'] . " ($level)\nUniversity: " . $uni['name'] . "\nCountry: " . $country, 200);
+        if (!empty($j['url']) && is_string($j['url'])) $candidates[] = trim($j['url']);
+        $q = trim($uni['name'] . ' ' . $p['name'] . ' ' . $level . ' admission requirements apply' . ($domain ? ' site:' . $domain : ' ' . $country));
+        foreach (reader_web_search($q) as $u) $candidates[] = $u;
+    }
+    $agg = '/mastersportal|bachelorsportal|studyportals|findamasters|topuniversities|timeshighereducation|wikipedia|linkedin|facebook|instagram|youtube|twitter|x\.com|reddit|quora|shiksha|leverage|yocket|universityliving|educations\.com|study\.eu/i';
+    $tried = 0;
+    foreach (array_values(array_unique($candidates)) as $c) {
         if (!preg_match('#^https?://#i', $c) || preg_match($agg, $c)) continue;
-        if ($domain && reader_root_domain((string)parse_url($c, PHP_URL_HOST)) !== $domain) continue;
+        $redirect = str_contains((string)parse_url($c, PHP_URL_HOST), 'vertexaisearch.cloud.google.com');   // Google's link to the real page
+        if (!$redirect && $domain && reader_root_domain((string)parse_url($c, PHP_URL_HOST)) !== $domain) continue;
+        if (++$tried > 6) break;
         $f = reader_fetch($c, ['max_wait' => 15]);
-        if ($f['alive']) return $f['url'];
+        if (!$f['alive']) continue;
+        $final = (string)$f['url'];
+        if (preg_match($agg, $final) || ($domain && reader_root_domain((string)parse_url($final, PHP_URL_HOST)) !== $domain)) continue;
+        if ($redirect && !$domain && str_contains((string)parse_url($final, PHP_URL_HOST), 'google.')) continue;
+        return $final;
     }
     return null;
 }
@@ -483,7 +521,7 @@ function reader_read_program(int $programId, ?int $runId = null, bool $discover 
         if (!$url) {
             q('UPDATE ur_programs SET last_read_at = ? WHERE id = ?', [now(), $programId]);
             $asked = q("SELECT 1 FROM ur_changes WHERE program_id = ? AND kind = 'LINK_NEEDED' AND detected_at > ?", [$programId, date('Y-m-d H:i:s', time() - 30 * 86400)])->fetchColumn();
-            if ($discover && !$asked) reader_record($p, 'apply_link', '', null, ['kind' => 'LINK_NEEDED', 'apply' => false, 'run' => $runId, 'note' => 'No link saved and none could be found automatically — please add one.']);
+            if ($discover && !$asked) reader_record($p, 'apply_link', '', null, ['kind' => 'LINK_NEEDED', 'apply' => false, 'run' => $runId, 'note' => reader_all_keys() ? 'No link saved and none could be found on the university website — please add one.' : 'No link saved. Add a Gemini key (Reader tab) so the reader can search for it, or add the link by hand.']);
             return ['ok' => true, 'alive' => null, 'changes' => 0, 'found' => 0, 'ai' => false, 'url' => null, 'note' => 'No apply / admissions link, and none could be found automatically.'];
         }
         q('INSERT INTO ur_links (program_id, university_id, url, link_type, label, is_auto, created_at) VALUES (?,?,?,?,?,1,?)', [$programId, (int)$p['university_id'], $url, 'APPLY', 'Found automatically', now()]);
@@ -502,8 +540,9 @@ function reader_read_program(int $programId, ?int $runId = null, bool $discover 
     $fails = $r['alive'] ? 0 : (int)$link['fail_count'] + 1;
     q('UPDATE ur_links SET http_status = ?, is_alive = ?, fail_count = ?, last_error = ?, last_checked_at = ?, broken_since = ? WHERE id = ?',
       [$r['status'], $r['alive'] ? 1 : 0, $fails, $r['alive'] ? null : $r['error'], now(), $r['alive'] ? null : ($link['broken_since'] ?: now()), (int)$link['id']]);
-    if ($wasAlive === true && !$r['alive']) reader_record($p, 'link', 'Working', 'Not opening (' . ($r['error'] ?: 'no answer') . ')', ['kind' => 'LINK_DOWN', 'apply' => false, 'run' => $runId, 'link' => (int)$link['id'], 'source' => $link['url']]);
-    if ($wasAlive === false && $r['alive']) reader_record($p, 'link', 'Not opening', 'Working again', ['kind' => 'LINK_RESTORED', 'apply' => false, 'run' => $runId, 'link' => (int)$link['id'], 'source' => $link['url']]);
+    // "stopped working" only after two failed checks in a row (a slow site or a short outage is not a broken link)
+    if (!$r['alive'] && $fails === 2) reader_record($p, 'link', 'Working', 'Not opening (' . ($r['error'] ?: 'no answer') . ')', ['kind' => 'LINK_DOWN', 'apply' => false, 'run' => $runId, 'link' => (int)$link['id'], 'source' => $link['url']]);
+    if ($r['alive'] && (int)$link['fail_count'] >= 2) reader_record($p, 'link', 'Not opening', 'Working again', ['kind' => 'LINK_RESTORED', 'apply' => false, 'run' => $runId, 'link' => (int)$link['id'], 'source' => $link['url']]);
 
     if (!$r['alive']) {
         // gone for good (twice in a row, or 404/410)? look for the programme's new page

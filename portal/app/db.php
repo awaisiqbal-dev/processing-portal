@@ -6,6 +6,26 @@ function db(): PDO {
     global $CONFIG;
     if (!empty($GLOBALS['DB_OVERRIDE'])) return $GLOBALS['DB_OVERRIDE'];   // first-start preparation of the Turso data
     if ($pdo) return $pdo;
+    if (function_exists('pg_enabled') && pg_enabled()) {
+        // Railway's Postgres (DATABASE_URL). See app/pgsql.php; the first start copies the SQLite data in (app/pg_setup.php).
+        try {
+            $p = pg_connect_raw();
+            if (!pg_is_ready($p)) throw new RuntimeException('The data has not been copied into Postgres yet — the start script copies it; check the deploy log for "[Postgres]".');
+        } catch (Throwable $e) {
+            error_log('Postgres connection failed: ' . $e->getMessage());
+            if (PHP_SAPI === 'cli') throw $e;
+            http_response_code(503);
+            header('Cache-Control: no-store');
+            $why = preg_replace('/password=[^ ;]+/i', 'password=***', $e->getMessage());
+            echo '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Database</title>'
+               . '<body style="font-family:system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 16px;line-height:1.5">'
+               . '<h1 style="font-size:20px">The portal cannot reach its Postgres database</h1>'
+               . '<p>Reason: <code style="background:#f1f5f9;padding:2px 6px;border-radius:6px;word-break:break-word">' . htmlspecialchars($why, ENT_QUOTES) . '</code></p>'
+               . '<p style="color:#64748b;font-size:14px">Refresh in a minute; if it stays, send this page to your developer.</p></body>';
+            exit;
+        }
+        return $pdo = $p;
+    }
     if (function_exists('turso_enabled') && turso_enabled()) {
         // Permanent online database shared by every server copy (Vercel). See app/turso.php.
         try {

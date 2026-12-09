@@ -120,7 +120,7 @@ page_start('Applications', $u, PORTALS[$u['role']]['label']);
     <article class="ap-card" id="st<?= $sid ?>">
       <header>
         <div class="ap-who"><a href="<?= h(url($base . '/student.php?id=' . $sid)) ?>#applications"><b><?= h($s['name']) ?></b></a>
-          <small><?= country_flag($s['country']) ?> <?= h($s['country'] ?: '—') ?><?= $s['program_level'] ? ' · ' . h($s['program_level']) : '' ?><?= $s['intake'] ? ' · ' . h($s['intake']) : '' ?> · <span class="tag-fe">FE</span> <?= h($s['fe_name'] ?: '—') ?> · <span class="tag-be">BE</span> <?= h($s['be_name'] ?: '—') ?></small></div>
+          <small><?= country_flag($s['country']) ?> <?= h($s['country'] ?: '—') ?><?= $s['program_level'] ? ' · ' . h($s['program_level']) : '' ?><?= $s['intake'] ? ' · ' . h($s['intake']) : '' ?> · <?= officer_tags_html($s['country'] ?? null, $s['fe_name'] ?? null, $s['be_name'] ?? null) ?></small></div>
         <div class="ap-score"><b><?= count($c['sent']) ?></b><span>/ <?= $total ?> submitted</span></div>
       </header>
       <div class="ap-bar"><i style="width:<?= $pctS ?>%"></i></div>

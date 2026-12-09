@@ -35,7 +35,8 @@ try {
 if (is_file($target)) {
     $keep = $target . '.before-turso-' . date('Ymd-His');
     if (!rename($target, $keep)) { @unlink($tmp); fwrite(STDERR, "[Turso import] Could not keep the old database file.\n"); exit(1); }
-    @unlink($target . '-wal'); @unlink($target . '-shm');
+    // keep the old database's unsaved journal with it (its newest changes may still be in the -wal file)
+    foreach (['-wal', '-shm'] as $j) if (is_file($target . $j)) @rename($target . $j, $keep . $j);
     echo "[Turso import] Previous database kept as $keep\n";
 }
 if (!rename($tmp, $target)) { fwrite(STDERR, "[Turso import] Could not move the new database into place.\n"); exit(1); }

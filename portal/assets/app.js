@@ -1053,7 +1053,23 @@
   var pick = f.querySelector('[data-transfer-pick]'), q = f.querySelector('[data-transfer-q]');
   var which = function () { var r = f.querySelector('input[name="which"]:checked'); return r ? r.value : 'all'; };
   f.addEventListener('change', function (e) { if (e.target.name === 'which' && which() === 'some') pick.open = true; if (e.target.name === 'sids[]') { var r = f.querySelector('input[name="which"][value="some"]'); if (r) r.checked = true; } });
-  if (q) q.addEventListener('input', function () { var v = q.value.toLowerCase().trim(); f.querySelectorAll('[data-name]').forEach(function (l) { l.hidden = v !== '' && l.getAttribute('data-name').indexOf(v) === -1; }); });
+  // Search: name or country, spaces / dots ignored ("m bilal" finds "M.Bilal"). The boxes use display:flex, so they are
+  // hidden with style.display (the hidden attribute alone did not hide them).
+  var norm = function (s) { return (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); };
+  var countEl = null;
+  if (q) {
+    countEl = document.createElement('small'); countEl.className = 'muted'; countEl.style.marginLeft = '8px'; q.insertAdjacentElement('afterend', countEl);
+    q.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });   // Enter must not submit the transfer
+    q.addEventListener('input', function () {
+      var words = q.value.toLowerCase().split(/\s+/).map(norm).filter(Boolean), shown = 0, all = 0;
+      f.querySelectorAll('label[data-name]').forEach(function (l) {
+        var hay = norm(l.getAttribute('data-name') + ' ' + l.textContent);
+        var ok = words.every(function (w) { return hay.indexOf(w) !== -1; });
+        l.style.display = ok ? '' : 'none'; all++; if (ok) shown++;
+      });
+      countEl.textContent = words.length ? shown + ' of ' + all + ' shown' : '';
+    });
+  }
   f.addEventListener('submit', function (e) { if (which() === 'some' && !f.querySelector('input[name="sids[]"]:checked')) { e.preventDefault(); e.stopImmediatePropagation(); alert('Tick at least one student, or choose "All their cases".'); pick.open = true; } }, true);
 })();
 
@@ -1143,6 +1159,113 @@ document.addEventListener('click', function (e) {
         if (on) box.focus();
       };
       sel.addEventListener('change', sync); sync();
+    });
+  });
+})();
+
+/* ---- Counselor dropdown: "+ Add counselor…" shows a box to type a counselor who is not in the list ---- */
+(function () {
+  function onReady(fn) { if (document.readyState !== 'loading') fn(); else document.addEventListener('DOMContentLoaded', fn); }
+  onReady(function () {
+    document.querySelectorAll('select[data-counselor-select]').forEach(function (sel) {
+      var box = sel.parentElement.querySelector('[data-counselor-new]');
+      if (!box) return;
+      var sync = function (focus) {
+        var on = sel.value === '__new__';
+        box.hidden = !on; box.required = on;
+        if (on && focus) box.focus();
+      };
+      sel.addEventListener('change', function () { sync(true); }); sync(false);
+    });
+  });
+})();
+
+/* ---- Transfers: country (process) follows the new officer's country unless staff choose otherwise ---- */
+(function () {
+  function onReady(fn) { if (document.readyState !== 'loading') fn(); else document.addEventListener('DOMContentLoaded', fn); }
+  onReady(function () {
+    document.querySelectorAll('form[data-country-move]').forEach(function (form) {
+      var csel = form.querySelector('[data-country-select]');
+      var hint = form.querySelector('[data-country-hint]');
+      if (!csel) return;
+      var base = hint ? hint.textContent : '';
+      var current = csel.getAttribute('data-current') || '';
+      form.querySelectorAll('select[name="frontend_officer_id"], select[name="officer_id"], select[data-officer-pick]').forEach(function (sel) {
+        sel.addEventListener('change', function () {
+          var opt = sel.options[sel.selectedIndex];
+          var c = opt ? (opt.getAttribute('data-country') || '') : '';
+          if (!c || c.toLowerCase() === (csel.value || '').toLowerCase()) return;
+          if (current && c.toLowerCase() === current.toLowerCase()) return;
+          var has = Array.prototype.some.call(csel.options, function (o) { return o.value === c; });
+          if (!has) return;
+          csel.value = c;
+          if (hint) hint.textContent = 'Set to ' + c + ' because ' + opt.text.replace(/\s*\(PMS Lead\)$/, '') + ' works on ' + c + ' students' + (current ? ' — choose ' + current + ' again if the student stays there.' : '. Choose "Keep each student\'s country" to leave it.');
+        });
+      });
+      csel.addEventListener('change', function () { if (hint) hint.textContent = base; });
+    });
+  });
+})();
+
+/* ---- China (one Processing Officer per student): hide the Front-End officer / Front End-Back End team ---- */
+(function () {
+  function onReady(fn) { if (document.readyState !== 'loading') fn(); else document.addEventListener('DOMContentLoaded', fn); }
+  function isSingle(list, v) { return list.indexOf((v || '').trim().toLowerCase()) !== -1; }
+  onReady(function () {
+    // student assignments + Add Student: country select decides one or two officers
+    document.querySelectorAll('[data-country-select][name="move_country"], select[data-qa-country]').forEach(function (csel) {
+      var form = csel.closest('form'); if (!form) return;
+      var holder = csel.hasAttribute('data-single') ? csel : form;
+      var list = (holder.getAttribute('data-single') || '').toLowerCase().split('|').filter(Boolean);
+      if (!list.length) return;
+      var sync = function () {
+        var one = isSingle(list, csel.value);
+        form.querySelectorAll('[data-fe-row]').forEach(function (row) {
+          row.style.display = one ? 'none' : '';
+          if (one) { var s = row.querySelector('select'); if (s && s.value && s.value !== '0') { var be = form.querySelector('select[name="officer_id"]'); if (be && (!be.value || be.value === '0')) { var has = Array.prototype.some.call(be.options, function (o) { return o.value === s.value; }); if (has) be.value = s.value; } s.value = s.options[0] ? s.options[0].value : ''; } }
+        });
+        form.querySelectorAll('[data-be-label]').forEach(function (l) { l.textContent = one ? l.getAttribute('data-one') : l.getAttribute('data-two'); });
+      };
+      csel.addEventListener('change', sync); sync();
+    });
+    // Team → Add person: a China officer has no Front End / Back End team
+    document.querySelectorAll('select[data-officer-country]').forEach(function (sel) {
+      var form = sel.closest('form'); if (!form) return;
+      var list = (sel.getAttribute('data-single') || '').toLowerCase().split('|').filter(Boolean);
+      var team = form.querySelector('[data-team-field]'), note = form.querySelector('[data-single-note]');
+      var roleOf = function () { var r = form.querySelector('input[name="role"]:checked'); return r ? r.value : ''; };
+      var sync = function () {
+        var one = roleOf() === 'processing_staff' && isSingle(list, sel.value);
+        if (team) team.style.display = one ? 'none' : '';
+        if (note) note.hidden = !one;
+        if (one) { var be = form.querySelector('input[name="department"][value="backend"]'); if (be) be.checked = true; }
+      };
+      sel.addEventListener('change', sync);
+      form.querySelectorAll('input[name="role"]').forEach(function (r) { r.addEventListener('change', function () { setTimeout(sync, 0); }); });
+      sync();
+    });
+  });
+})();
+
+/* ---- Add Student, Front-End login: the Front-End list shows only the Front-End officers of the chosen country ("you" is always first) ---- */
+(function () {
+  function onReady(fn) { if (document.readyState !== 'loading') fn(); else document.addEventListener('DOMContentLoaded', fn); }
+  onReady(function () {
+    document.querySelectorAll('select[data-fe-pick]').forEach(function (sel) {
+      var form = sel.closest('form'); if (!form) return;
+      var csel = form.querySelector('select[data-qa-country]');
+      var all = Array.prototype.slice.call(sel.options, 1);   // every officer except "you"
+      var sync = function () {
+        var c = (csel ? csel.value : '').trim().toLowerCase();
+        var keep = sel.value;
+        var same = all.filter(function (o) { return c && (o.getAttribute('data-countries') || '').split('|').indexOf(c) !== -1; });
+        var show = same;                                      // nobody else on this country: only "you"
+        while (sel.options.length > 1) sel.remove(1);
+        show.forEach(function (o) { sel.appendChild(o); });
+        sel.value = show.some(function (o) { return o.value === keep; }) ? keep : '';
+      };
+      if (csel) csel.addEventListener('change', sync);
+      sync();
     });
   });
 })();

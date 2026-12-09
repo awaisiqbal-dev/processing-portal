@@ -96,7 +96,7 @@ $barTeam = in_array(get('team'), ['fe', 'be', 'all'], true) ? get('team')
          : ($selectedOfficer ? (($selectedOfficer['department'] ?? 'backend') === 'frontend' ? 'fe' : 'be') : 'all');
 $barUrl = fn(string $team) => url('admin/officers.php?' . http_build_query(array_filter(['id' => $selectedOfficer ? (int)$selectedOfficer['id'] : ($selectedId === 'none' ? 'none' : null), 'team' => $team])));
 
-$unassignedStudents = array_values(array_filter($allStudents, fn($s) => empty($s['officer_id']) || empty($s['frontend_officer_id'])));
+$unassignedStudents = array_values(array_filter($allStudents, fn($s) => empty($s['officer_id']) || (empty($s['frontend_officer_id']) && !is_single_officer_country($s['country'] ?? null))));   // China: one officer
 $unassignedCount = count($unassignedStudents);
 
 // Set page title

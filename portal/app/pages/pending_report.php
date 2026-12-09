@@ -336,7 +336,7 @@ page_start($oid ? 'Pending Report · ' . $officerById[$oid]['name'] : 'Officer P
           <header>
             <span class="rc-n"><?= $i + 1 ?></span>
             <div class="rc-who"><?php if ($noShare): ?><b><?= h($r['name']) ?></b><?php else: ?><a href="<?= h(url($base . '/student.php?id=' . (int)$r['id'])) ?>"><b><?= h($r['name']) ?></b></a><?php endif; ?>
-              <div class="small muted"><?= country_flag($r['country'] ?? '') ?> <?= h($r['country'] ?: '—') ?><?= $r['program_level'] ? ' · ' . h($r['program_level']) : '' ?> · <span class="tag-fe">FE</span> <?= h(($r['fe_user_name'] ?: $r['frontend_officer_name']) ?: '—') ?> · <span class="tag-be">BE</span> <?= h($r['officer_name'] ?: '—') ?></div></div>
+              <div class="small muted"><?= country_flag($r['country'] ?? '') ?> <?= h($r['country'] ?: '—') ?><?= $r['program_level'] ? ' · ' . h($r['program_level']) : '' ?> · <?= officer_tags_html($r['country'] ?? null, $r['fe_user_name'] ?: $r['frontend_officer_name'], $r['officer_name'] ?? null) ?></div></div>
             <?php if ($hrs !== null): ?><span class="pill sm <?= $hrs >= 48 ? 'bad' : 'warn' ?>" title="Edited without a remark">⏳ <?= $hrs ?>h</span><?php endif; ?>
           </header>
           <?php $items = array_values(array_filter($p['task_keys'], fn($k) => $k !== 'docs')); if ($items): ?>

@@ -88,7 +88,7 @@ function create_migration_backup(): string {
 function run_migrations(bool $verbose = true): array {
     $GLOBALS['MIGRATION_RUNNING'] = true;
     $pdo = db();
-    $remote = $pdo instanceof TursoPDO;
+    $remote = $pdo instanceof TursoPDO || $pdo instanceof PgPortalPDO;
     if ($remote) {
         $pdo->exec('CREATE TABLE IF NOT EXISTS _portal_meta (key TEXT PRIMARY KEY, value TEXT)');
         $lk = $pdo->prepare("INSERT OR IGNORE INTO _portal_meta (key, value) VALUES ('migrate_lock', ?)");
@@ -124,7 +124,7 @@ function run_migrations(bool $verbose = true): array {
             continue;
         }
 
-        $backupPath = ($remote || !empty($GLOBALS['DB_OVERRIDE'])) ? '(online database: Turso keeps its own restore points)' : create_migration_backup();
+        $backupPath = ($remote || !empty($GLOBALS['DB_OVERRIDE'])) ? ($pdo instanceof PgPortalPDO ? '(Postgres: Railway → Postgres → Backups keeps restore points)' : '(online database: Turso keeps its own restore points)') : create_migration_backup();
         $beforeCounts = get_table_counts($pdo);
 
         if ($verbose && PHP_SAPI === 'cli') {

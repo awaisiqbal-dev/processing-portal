@@ -104,6 +104,7 @@ function assistant_tune_config(string $model, array $cfg): array {
 
 /** Seconds left for this answer (Vercel stops a request after 30 s; elsewhere keep the person waiting at most ~50 s). */
 function assistant_time_left(): float {
+    if (PHP_SAPI === 'cli') return 60.0;     // background jobs (e.g. the Admissions Reader cron) are not limited by a web request
     $start = (float)($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true));
     return (getenv('VERCEL') ? 27.0 : 50.0) - (microtime(true) - $start);
 }

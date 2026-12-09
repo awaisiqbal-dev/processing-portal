@@ -205,8 +205,22 @@ if (is_post() && post('action') === 'change_assignment') {
     foreach (array_keys(ASSIGNMENT_FIELDS) as $f) {
         if (array_key_exists($f, $_POST)) $new[$f] = (int)post($f);
     }
+    if (post('move_country') !== '') $new['country'] = post('move_country');
     $res = change_assignments($u, $id, $new, post('assignment_note') ?: null);
     flash($res['ok'] ? ($res['changed'] ? 'Assignments updated and recorded in history.' : 'No assignment changed.') : $res['error'], $res['ok'] ? 'ok' : 'bad');
+    redirect($base . "/student.php?id={$id}#assignments");
+}
+
+// ---------- Front-End officer gives the student to another Front-End officer of the same country ----------
+if (is_post() && post('action') === 'change_frontend') {
+    csrf_check();
+    $res = change_frontend_by_officer($u, $id, (int)post('frontend_officer_id'), post('assignment_note') ?: null);
+    if (!$res['ok']) { flash($res['error'], 'bad'); redirect($base . "/student.php?id={$id}#assignments"); }
+    if ($res['changed'] && (int)post('frontend_officer_id') !== (int)$u['id']) {
+        flash('Front-End officer changed to ' . $res['name'] . ' and recorded in history. The student is in their portal now.');
+        redirect($base . '/students.php');
+    }
+    flash($res['changed'] ? 'Front-End officer updated and recorded in history.' : 'No change.');
     redirect($base . "/student.php?id={$id}#assignments");
 }
 
@@ -227,7 +241,7 @@ if (is_post() && post('action') === 'save_payment') {
     csrf_check();
     $no = (int)post('installment_no');
     $res = save_payment($u, $id, $no, (string)(post('pay_status') ?: 'Pending'), post('pay_amount'), post('pay_date'), post('pay_method'), post('pay_note'));
-    flash($res['ok'] ? ordinal_label($no) . ' payment saved.' : $res['error'], $res['ok'] ? 'ok' : 'bad');
+    flash($res['ok'] ? payment_name($no, $r['country'] ?? null) . ' payment saved.' : $res['error'], $res['ok'] ? 'ok' : 'bad');
     redirect($base . "/student.php?id={$id}#payments");
 }
 
@@ -235,7 +249,7 @@ if (is_post() && post('action') === 'delete_payment') {
     csrf_check();
     $no = (int)post('installment_no');
     $res = delete_payment($u, $id, $no);
-    flash($res['ok'] ? ordinal_label($no) . ' payment removed.' : $res['error'], $res['ok'] ? 'ok' : 'bad');
+    flash($res['ok'] ? payment_name($no, $r['country'] ?? null) . ' payment removed.' : $res['error'], $res['ok'] ? 'ok' : 'bad');
     redirect($base . "/student.php?id={$id}#payments");
 }
 
@@ -377,6 +391,11 @@ if (is_post() && post('action') === 'save') {
             if ($type === 'counselor') {
                 if (!$isNew && !array_key_exists($k, $_POST)) continue;
                 $cv = trim(mb_substr(post($k), 0, 150));
+                if ($cv === '__new__') {   // "+ Add counselor…": the typed name joins the counselor list
+                    $added = add_counselor_name(post('counselor_new'), $u);
+                    if ($added === null) { $errors[] = 'Type the counselor name (letters only).'; $cv = (string)($r['counselor'] ?? ''); }
+                    else $cv = $added;
+                }
                 $data[$k] = $cv === '' ? null : $cv;
                 $data['assigned_counselor_id'] = counselor_id_by_name($cv) ?? ($cv === (string)($r['counselor'] ?? '') ? ($r['assigned_counselor_id'] ?? null) : null);
                 continue;
@@ -482,7 +501,15 @@ if (is_post() && post('action') === 'save') {
             [$w, $p] = scope_sql($u, 'students');
             q("UPDATE students SET $set, pending_since = COALESCE(pending_since, ?) WHERE id = ? AND $w", array_merge(array_values($data), [$now, $id], $p));
             log_action('Updated student', $id);
-            log_activity('student', $id, 'updated', null, ['name' => $data['name'] ?? ($r['name'] ?? '')], (int)$u['id']);
+            // which fields changed (old → new), for the Daily Work Report; passwords are never written here
+            $chg = [];
+            foreach ($data as $k => $v) {
+                if (in_array($k, ['updated_at', 'last_edited_at', 'last_edited_by', 'pending_since'], true) || !array_key_exists($k, $r)) continue;
+                $ov = trim((string)($r[$k] ?? '')); $nv = trim((string)($v ?? ''));
+                if ($ov === $nv || (is_numeric($ov) && is_numeric($nv) && (float)$ov === (float)$nv)) continue;
+                $chg[$k] = preg_match('/pass(word)?|pwd/i', $k) ? ['', 'changed'] : [mb_substr($ov, 0, 200), mb_substr($nv, 0, 200)];
+            }
+            log_activity('student', $id, 'updated', $chg ? ['changes' => $chg] : null, ['name' => $data['name'] ?? ($r['name'] ?? '')], (int)$u['id']);
             // Sheet payment fields -> Payments panel (amount typed = received)
             $extraPays = is_array($_POST['inst_extra'] ?? null) ? array_map(fn($x) => trim(mb_substr((string)$x, 0, 40)), $_POST['inst_extra']) : [];
             sync_sheet_to_payments($u, $id, $r, $data, $extraPays);
@@ -565,6 +592,7 @@ if (is_post() && post('action') === 'save') {
         }
 
         sync_docs_checklist($id);
+        single_officer_normalize((int)$id, (int)$u['id']);   // China: one Processing Officer, no front-end slot
         flash('Student saved.');
         redirect($base . "/student.php?id=$id");
     }
@@ -814,21 +842,27 @@ page_start($isNew ? "Add {$activeCountry} Student" : $r['name'], $u, PORTALS[$u[
             if ($admin): ?>
               <select name="<?= $k ?>" <?= $isCounselor ? 'disabled' : '' ?>><option value="">Not assigned</option>
                 <?php foreach ($officers as $o):
-                  $deptTag = ($o['department'] ?? 'backend') === 'frontend' ? 'Front End' : 'Back End';
-                ?><option value="<?= $o['id'] ?>" <?= (string)$o['id'] === $v ? 'selected' : '' ?>><?= h($o['name']) ?> (<?= $deptTag ?>)</option><?php endforeach; ?>
+                  $deptTag = is_single_officer_country($r['country'] ?? null) ? '' : ' (' . (($o['department'] ?? 'backend') === 'frontend' ? 'Front End' : 'Back End') . ')';   // China: one officer, no team
+                ?><option value="<?= $o['id'] ?>" <?= (string)$o['id'] === $v ? 'selected' : '' ?>><?= h($o['name']) ?><?= $deptTag ?></option><?php endforeach; ?>
               </select>
             <?php else: ?><input value="<?= h($officerMap[(int)$v] ?? 'Not assigned') ?>" disabled><?php endif;
             break;
         case 'counselor':
             $cOpts = staff_options()['counselor'];
-            $cNames = array_map(fn($c) => $c['name'], $cOpts); ?>
-              <select name="<?= $k ?>" <?= $isCounselor ? 'disabled' : '' ?> data-searchable="Search counselor…">
+            foreach (extra_counselor_names() as $xn) $cOpts[] = ['name' => $xn];   // names added with "+ Add counselor…"
+            usort($cOpts, fn($a, $b) => strcasecmp((string)$a['name'], (string)$b['name']));
+            $cNames = array_map(fn($c) => $c['name'], $cOpts);
+            $cAdd = !$isCounselor && can_add_counselor_name($u); ?>
+              <select name="<?= $k ?>" <?= $isCounselor ? 'disabled' : '' ?> data-searchable="Search counselor…" data-counselor-select>
                 <option value="">Not assigned</option>
                 <?php if ($v !== '' && !in_array(strtolower($v), array_map('strtolower', $cNames), true)): ?>
                   <option value="<?= h($v) ?>" selected><?= h($v) ?> (from old sheet)</option>
                 <?php endif; ?>
                 <?php foreach ($cOpts as $c): ?><option value="<?= h($c['name']) ?>" <?= strcasecmp($v, $c['name']) === 0 ? 'selected' : '' ?>><?= h($c['name']) ?></option><?php endforeach; ?>
+                <?php if ($cAdd): ?><option value="__new__">+ Add counselor…</option><?php endif; ?>
               </select>
+              <?php if ($cAdd): ?><input name="counselor_new" maxlength="60" placeholder="Type the counselor's name" data-counselor-new hidden><?php endif; ?>
+              <?php if (is_admin_role($u['role'] ?? null)): ?><a class="small" href="<?= h(url('admin/counselor_names.php')) ?>">Manage added counselor names</a><?php endif; ?>
         <?php break;
         case 'yn': ?>
               <select name="<?= $k ?>" <?= $isCounselor ? 'disabled' : '' ?>><?php foreach (['' => 'Not set', 'Yes' => 'Yes', 'No' => 'No'] as $ov => $ol): ?><option value="<?= $ov ?>" <?= $v === $ov ? 'selected' : '' ?>><?= $ol ?></option><?php endforeach; ?></select>
@@ -919,8 +953,8 @@ page_start($isNew ? "Add {$activeCountry} Student" : $r['name'], $u, PORTALS[$u[
           <b class="bad-t"><?= $dsInfo['count'] ?> document<?= $dsInfo['count'] === 1 ? '' : 's' ?> pending</b>
           <span class="muted small">· <?= $dsInfo['in_hand'] ?> of <?= $dsInfo['required'] ?> required in hand</span>
         <?php endif; ?>
-        <?php $ocrState = $ocrRows ? ocr_student_state((int)$id) : ''; if ($ocrState === 'verified'): ?><span class="pill sm ok" title="Every document of this student has been read (OCR)">✓ OCR verified</span><?php elseif ($ocrState === 'remaining'): ?><span class="pill sm warn" title="Some documents of this student are still waiting for OCR">OCR remaining</span><?php endif; ?>
-        <?php if ($ocrState !== '' && is_admin_role($u['role'] ?? '')): ?><a class="small" href="<?= h(url('admin/ocr_student.php?id=' . (int)$id)) ?>">OCR data →</a><?php endif; ?>
+        <?php $ocrState = $ocrRows ? ocr_student_state((int)$id) : ''; ?>
+        <?php if ($ocrState !== ''): ?><a class="small" href="<?= h(url((is_admin_role($u['role'] ?? '') ? 'admin' : 'officer') . '/ocr_student.php?id=' . (int)$id)) ?>">OCR details — check against originals →</a><?php endif; ?>
         <span style="flex:1"></span>
         <?php if (!$dsInfo['complete'] && !$isCounselor): ?>
           <button type="button" class="btn sm" data-mark-all-docs title="Ticks every required document as Received — then press Save">✓ Mark all received</button>
@@ -1079,7 +1113,7 @@ page_start($isNew ? "Add {$activeCountry} Student" : $r['name'], $u, PORTALS[$u[
   <div class="panel-h">
     <div><div class="eyebrow">University applications</div><h2>🏛 Shortlisted &amp; submitted</h2>
       <p>Every university for <?= h($r['name']) ?> — still to submit, submitted, and results. Portal logins are kept with each application.</p></div>
-    <div class="row-actions"><a class="btn sm ghost" href="<?= h(url($base . '/programs.php?country=' . rawurlencode((string)($r['country'] ?? '')))) ?>">University programs →</a></div>
+    <div class="row-actions"><a class="btn sm primary" href="<?= h(url($base . '/matchmaker.php?id=' . (int)$id)) ?>" title="Universities in the catalogue that fit this student">🎯 Match Maker</a> <a class="btn sm ghost" href="<?= h(url($base . '/programs.php?country=' . rawurlencode((string)($r['country'] ?? '')))) ?>">University programs →</a></div>
   </div>
   <?php if (!$studentApps): ?>
     <div class="empty" style="margin-bottom:1rem;">No universities shortlisted yet. Add the first one below.</div>

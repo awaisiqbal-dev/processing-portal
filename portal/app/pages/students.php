@@ -45,6 +45,13 @@ if (is_post() && post('action') === 'quick_add') {
     csrf_check();
     $res = quick_register_student($u, $_POST);
     if ($res['ok']) {
+        [$qaW, $qaP] = scope_sql($u, 's');
+        if (!q("SELECT 1 FROM students s WHERE s.id = ? AND $qaW", array_merge([(int)$res['id']], $qaP))->fetchColumn()) {
+            // given to another Front-End officer: it is in their portal now, not in this one
+            $qaFe = (int)q('SELECT frontend_officer_id FROM students WHERE id = ?', [(int)$res['id']])->fetchColumn();
+            flash('Student registered and assigned to ' . (staff_name_map()[$qaFe] ?? 'the chosen officer') . ' (Front-End). It is in their portal now.');
+            redirect($base . '/students.php');
+        }
         flash('Student registered. Their profile is ready — add documents and details below.');
         redirect($base . '/student.php?id=' . (int)$res['id'] . '&created=1');
     }
@@ -176,7 +183,9 @@ if ($fpms !== '') {
 // Officer filter
 if ($canFilterOfficer && $fo !== '') {
     if ($fo === 'none') {
-        $where[] = '(s.officer_id IS NULL OR s.frontend_officer_id IS NULL)';
+        // China (one Processing Officer per student) needs only officer_id
+        $single = implode(',', array_map(fn($c) => db()->quote($c), SINGLE_OFFICER_COUNTRIES));
+        $where[] = "(s.officer_id IS NULL OR (s.frontend_officer_id IS NULL AND LOWER(TRIM(COALESCE(s.country, ''))) NOT IN ($single)))";
     } else {
         $where[] = '(s.officer_id = ? OR s.frontend_officer_id = ?)';
         array_push($params, (int)$fo, (int)$fo);
@@ -618,8 +627,7 @@ page_start($admin ? 'Students' : ($u['role'] === 'counselor' ? 'My Caseload' : '
           </div>
         </td>
         <td class="small wrap" style="min-width:150px;">
-          <div class="officer-line"><span class="tag-fe">FE</span> <b><?= h($feName ?: 'Not set') ?></b></div>
-          <div class="officer-line"><span class="tag-be">BE</span> <b><?= h($r['officer_name'] ?? 'Not assigned') ?></b></div>
+          <?= officer_tags_html($r['country'] ?? null, $feName, $r['officer_name'] ?? null, 'lines', 'Not assigned', 'Not set') ?>
           <?php if (!empty($r['counselor'])): ?><div class="muted" style="font-size:11.5px; margin-top:2px;">Counselor: <?= h($r['counselor']) ?></div><?php endif; ?>
         </td>
         <td class="wrap" style="min-width:150px;">

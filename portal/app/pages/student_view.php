@@ -201,7 +201,7 @@ page_start($preview ? 'Student portal preview' : 'My file', $u, $portalLabel);
       <div class="panel-h"><h2>Payments</h2><span class="small muted"><?= $paySum['received'] ?> of <?= $paySum['total'] ?> received</span></div>
       <div class="sp-pays">
         <?php foreach ($pays as $p): $okp = $p['status'] === 'Received'; ?>
-          <div class="sp-pay <?= $okp ? 'is-ok' : '' ?>"><span class="sp-pay-n"><?= ordinal_label((int)$p['installment_no']) ?></span>
+          <div class="sp-pay <?= $okp ? 'is-ok' : '' ?>"><span class="sp-pay-n"><?= h(payment_name((int)$p['installment_no'], $r['country'] ?? null)) ?></span>
             <span><?= $okp ? '✓ Received' : h($p['status']) ?><?= $p['received_date'] ? ' · ' . h(fmt_date((string)$p['received_date'])) : '' ?></span></div>
         <?php endforeach; ?>
       </div>

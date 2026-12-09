@@ -119,7 +119,7 @@ page_start('Verify documents', $u, PORTALS[$u['role']]['label']);
           <div>
             <a href="<?= h(url($base . '/student.php?id=' . $sid)) ?>#documents"><b><?= h($d0['name']) ?></b></a>
             <div class="small muted"><?= $flagMap[$cn] ?? '' ?> <?= h($cn ?: '—') ?><?= $d0['program_level'] ? ' · ' . h($d0['program_level']) : '' ?>
-              · <span class="tag-fe">FE</span> <?= h($names[(int)$d0['frontend_officer_id']] ?? '—') ?> · <span class="tag-be">BE</span> <?= h($names[(int)$d0['officer_id']] ?? '—') ?></div>
+              · <?= officer_tags_html($cn, $names[(int)$d0['frontend_officer_id']] ?? null, $names[(int)$d0['officer_id']] ?? null) ?></div>
           </div>
         </div>
         <div class="vr-docs">

@@ -54,6 +54,17 @@ if (is_post()) {
             else flash($r['error'], 'bad');
         }
         $ret = $back(['view' => 'runs']);
+    } elseif ($a === 'find_links') {
+        // programmes that have no apply link yet (in the countries this person can edit)
+        [$nw, $np] = reader_scope($u, 'pr.country_code', 'manage');
+        $ids = array_column(q("SELECT pr.id FROM ur_programs pr WHERE $nw AND TRIM(COALESCE(pr.apply_link, '')) = '' AND NOT EXISTS (SELECT 1 FROM ur_links l WHERE l.program_id = pr.id)", $np)->fetchAll(), 'id');
+        if (!$ids) flash('Every programme already has a link.');
+        else {
+            $r = reader_start_run($u, [], $ids, 'Find missing links · ' . $u['name'], true);
+            if ($r['ok']) { @set_time_limit(90); reader_process(2, 40); flash('Looking for the apply page of ' . $r['total'] . ' programme' . ($r['total'] === 1 ? '' : 's') . ' without a link. It continues in the background; found links appear under ' . (reader_auto_apply() ? 'History.' : 'Review changes.')); }
+            else flash($r['error'], 'bad');
+        }
+        $ret = $back(['view' => 'runs']);
     } elseif ($a === 'review_bulk') {
         $ok = 0;
         foreach (reader_pending_ids($u, strtoupper((string)post('country')), (int)post('uni')) as $cid) $ok += (int)reader_review_change($u, $cid, post('decision') === 'approve')['ok'];
@@ -535,6 +546,17 @@ page_start('Admissions Reader', $u, PORTALS[$u['role']]['label']);
     [$sw, $sp] = reader_scope($u, 'un.country_code', 'manage');
     $pickUnis = q("SELECT un.id, un.name, un.city, un.country_code, COUNT(pr.id) AS n FROM ur_universities un LEFT JOIN ur_programs pr ON pr.university_id = un.id
                    WHERE $sw GROUP BY un.id ORDER BY un.country_code, un.name", $sp)->fetchAll(); ?>
+  <?php
+    [$nw2, $np2] = reader_scope($u, 'pr.country_code', 'manage');
+    $noLink = (int)q("SELECT COUNT(*) FROM ur_programs pr WHERE $nw2 AND TRIM(COALESCE(pr.apply_link, '')) = '' AND NOT EXISTS (SELECT 1 FROM ur_links l WHERE l.program_id = pr.id)", $np2)->fetchColumn();
+    if ($noLink): ?>
+  <section class="panel" id="find-links">
+    <div class="panel-h"><div><h2>Programmes without a link: <?= number_format($noLink) ?></h2>
+      <p>These programmes have no apply / admissions link saved, so the reader cannot check them. It can look for each one on the university's own website.
+      <?= $hasAi ? 'With the Gemini key it searches Google for the page and only keeps a page on the university\'s website that really opens.' : '<b>Add a Gemini key below first</b> — without it the reader can only try a free web search, which usually blocks servers, so few links are found.' ?></p></div>
+      <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="find_links"><button class="btn primary" type="submit">🔎 Find missing links</button></form></div>
+  </section>
+  <?php endif; ?>
   <section class="panel" id="read-unis">
     <div class="panel-h"><div><h2>Read chosen universities</h2><p>Tick one or more universities to read only their programmes — quicker than a whole country.</p></div></div>
     <form method="post"><?= csrf_field() ?><input type="hidden" name="action" value="start_run_unis">

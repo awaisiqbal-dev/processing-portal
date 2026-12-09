@@ -567,8 +567,7 @@ page_start('Dashboard', $u, PORTALS[$u['role']]['label']);
           <?php if (!empty($r['program_level'])): ?><span class="pill sm acc"><?= h($r['program_level']) ?></span><?php endif; ?>
         </td>
         <td class="small">
-          <div class="officer-line"><span class="tag-fe">FE</span> <b><?= h($r['frontend_officer_name'] ?: 'Not set') ?></b></div>
-          <div class="officer-line"><span class="tag-be">BE</span> <b><?= h($r['officer_name'] ?? 'Not assigned') ?></b></div>
+          <?= officer_tags_html($r['country'] ?? null, $r['frontend_officer_name'] ?? null, $r['officer_name'] ?? null, 'lines', 'Not assigned', 'Not set') ?>
           <?php if (!empty($r['counselor'])): ?><div class="muted" style="font-size:11.5px;">Counselor: <?= h($r['counselor']) ?></div><?php endif; ?>
         </td>
         <td>

@@ -64,8 +64,10 @@ if (is_post()) {
             'to_counselor' => post('to_counselor'), 'to_lead' => post('to_lead'), 'note' => post('note'),
             'perms' => $_POST['perms'] ?? [],
         ]);
+    } elseif ($a === 'officer_country') {
+        $res = set_officer_country($u, $id, (string)post('officer_country'));
     } elseif ($a === 'transfer') {
-        $res = transfer_cases($u, $id, (int)post('to'), (string)post('which'), (array)($_POST['sids'] ?? []), (string)post('note'));
+        $res = transfer_cases($u, $id, (int)post('to'), (string)post('which'), (array)($_POST['sids'] ?? []), (string)post('note'), (string)post('move_country'));
     } elseif ($a === 'reader_access') {
         require_once APP . '/reader.php';
         $want = [];
@@ -110,7 +112,8 @@ $beOpts = array_values(array_filter($opts['backend'], fn($o) => (int)$o['id'] !=
 $cnOpts = array_values(array_filter($opts['counselor'], fn($o) => (int)$o['id'] !== $id));
 /** <option>s for "who gets the students": the whole processing team, grouped Front End / Back End. */
 $teamOptions = function () use ($feOpts, $beOpts): string {
-    $g = fn(string $label, array $list) => $list ? '<optgroup label="' . h($label) . '">' . implode('', array_map(fn($o) => '<option value="' . (int)$o['id'] . '">' . h($o['name']) . ($o['role'] === 'pms_lead' ? ' (PMS Lead)' : '') . '</option>', $list)) . '</optgroup>' : '';
+    $home = staff_home_countries();
+    $g = fn(string $label, array $list) => $list ? '<optgroup label="' . h($label) . '">' . implode('', array_map(fn($o) => '<option value="' . (int)$o['id'] . '" data-country="' . h($home[(int)$o['id']] ?? '') . '">' . h($o['name']) . ($o['role'] === 'pms_lead' ? ' (PMS Lead)' : '') . '</option>', $list)) . '</optgroup>' : '';
     return $g('Front End', $feOpts) . $g('Back End', $beOpts);
 };
 $caseRows = is_officer_like_role($t['role']) ? q("SELECT id, name, country, CASE WHEN frontend_officer_id = ? THEN 'FE' ELSE '' END AS fe, CASE WHEN officer_id = ? THEN 'BE' ELSE '' END AS be FROM students WHERE frontend_officer_id = ? OR officer_id = ? ORDER BY name COLLATE NOCASE", [$id, $id, $id, $id])->fetchAll() : [];
@@ -144,7 +147,7 @@ page_start($t['name'] . ' · Team', $u, PORTALS[$u['role']]['label']);
     <h1><?= h($t['name']) ?> <?= $self ? '<span class="pill sm">You</span>' : '' ?></h1>
     <div class="order-tags">
       <span class="pill <?= is_admin_role($t['role']) ? 'ok' : ($t['role'] === 'counselor' ? 'acc' : '') ?>"><?= h(STAFF_ROLE_OPTIONS[$role] ?? role_label($role)) ?></span>
-      <?php if ($officerLike): ?><span class="pill <?= $dept === 'frontend' ? 'acc' : '' ?>"><?= h(team_label($dept)) ?></span><?php endif; ?>
+      <?php if ($officerLike): ?><span class="pill <?= $dept === 'frontend' ? 'acc' : '' ?>"><?= h(officer_team_label($t)) ?></span><?php endif; ?>
       <span class="pill <?= $t['active'] ? 'ok' : 'bad' ?>"><?= $t['active'] ? 'Active' : 'Disabled' ?></span>
       <?php if ($t['branch']): ?><span class="pill">📍 <?= h($t['branch']) ?></span><?php endif; ?>
     </div>
@@ -192,6 +195,20 @@ page_start($t['name'] . ' · Team', $u, PORTALS[$u['role']]['label']);
     <?php if ($editable): ?><div class="f"><span>&nbsp;</span><button class="btn primary" type="submit">Save details</button></div><?php endif; ?>
   </form>
 </section>
+
+<?php if ($editable && in_array($t['role'], ['processing_staff', 'officer'], true)): $oc = officer_country($t); $ocSet = json_decode((string)($t['countries'] ?? ''), true); ?>
+<section class="panel" id="country">
+  <div class="panel-h"><h2>Country they work on</h2><p>China has one Processing Officer per student (no Front End / Back End). Other countries keep the Front End / Back End teams.</p></div>
+  <form method="post" class="fields">
+    <?= csrf_field() ?><input type="hidden" name="action" value="officer_country"><input type="hidden" name="id" value="<?= $id ?>">
+    <label class="f"><span>Country</span><select name="officer_country">
+      <option value="">Not set<?= $oc && !$ocSet ? ' (works mostly on ' . h($oc) . ')' : '' ?></option>
+      <?php foreach (portal_countries() as $c): ?><option value="<?= h($c) ?>" <?= is_array($ocSet) && in_array($c, $ocSet, true) ? 'selected' : '' ?>><?= h($c) ?><?= is_single_officer_country($c) ? ' — one officer per student' : '' ?></option><?php endforeach; ?>
+    </select></label>
+    <div class="f"><span>&nbsp;</span><button class="btn" type="submit">Save country</button></div>
+  </form>
+</section>
+<?php endif; ?>
 
 <?php if ($editable): ?>
 <section class="panel" id="role">
@@ -348,7 +365,7 @@ page_start($t['name'] . ' · Team', $u, PORTALS[$u['role']]['label']);
 <?php if ($canTransfer): $nFe = count(array_filter($caseRows, fn($r) => $r['fe'])); $nBe = count(array_filter($caseRows, fn($r) => $r['be'])); ?>
 <section class="panel" id="transfer">
   <div class="panel-h"><h2>Transfer cases</h2><p>Give <?= h($t['name']) ?>'s students to someone else, who carries on from where each case is (for example when someone leaves). Each move is kept in the student's history, and the new officer gets a notification.</p></div>
-  <form method="post" class="stack" data-transfer-form onsubmit="return confirm('Transfer the selected cases? The new officer will be notified.');">
+  <form method="post" class="stack" data-transfer-form data-country-move onsubmit="return confirm('Transfer the selected cases? The new officer will be notified.');">
     <?= csrf_field() ?><input type="hidden" name="action" value="transfer"><input type="hidden" name="id" value="<?= $id ?>">
     <div class="rw-opts">
       <label class="check"><input type="radio" name="which" value="all" checked> <span>All their cases (<?= count($caseRows) ?>)</span></label>
@@ -368,7 +385,11 @@ page_start($t['name'] . ' · Team', $u, PORTALS[$u['role']]['label']);
       </div>
     </details>
     <div class="fields">
-      <label class="f"><span>Give to</span><select name="to" required><option value="">Choose who takes over…</option><?= $teamOptions() ?></select></label>
+      <label class="f"><span>Give to</span><select name="to" required data-officer-pick><option value="">Choose who takes over…</option><?= $teamOptions() ?></select></label>
+      <label class="f"><span>Country (process)</span><select name="move_country" data-country-select data-current="">
+        <option value="">Keep each student's country</option>
+        <?php foreach (portal_countries() as $tc): ?><option value="<?= h($tc) ?>">Move them to <?= h($tc) ?></option><?php endforeach; ?>
+      </select><small class="muted" data-country-hint>Students moved to another country show only under that country.</small></label>
       <label class="f"><span>Reason <small class="muted">(saved in the history)</small></span><input name="note" maxlength="300" placeholder="e.g. Left the company — Farwa continues these cases"></label>
     </div>
     <div><button class="btn primary" type="submit">Transfer cases</button></div>

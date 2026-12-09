@@ -19,26 +19,29 @@ if [ -n "$RAILWAY_ENVIRONMENT" ] || [ -n "$RAILWAY_PROJECT_ID" ]; then
 fi
 
 if [ -n "$VOLUME_DIR" ] && [ -d "$VOLUME_DIR" ]; then
-    # Move the data from the online Turso database onto this volume (once per TURSO_IMPORT value).
-    # Set TURSO_IMPORT=1 together with TURSO_DATABASE_URL / TURSO_AUTH_TOKEN; change it to 2, 3 ... to copy again.
+    # The portal's database is portal.sqlite on this volume. Turso is no longer used for the live data:
+    # the Turso variables are switched off here so the portal can never read or write Turso by mistake.
+    # TURSO_IMPORT copies Turso onto the volume ONLY when the volume has no database with students yet
+    # (an existing database is never replaced; that is how students went missing when a new volume was attached
+    # and Turso's old copy was put on it). TURSO_IMPORT_FORCE=yes overrides this, keeping the old file.
     if [ -n "$TURSO_IMPORT" ]; then
-        if [ -z "$TURSO_DATABASE_URL" ] || [ -z "$TURSO_AUTH_TOKEN" ]; then
-            echo "[CRITICAL ERROR] TURSO_IMPORT is set but TURSO_DATABASE_URL / TURSO_AUTH_TOKEN are missing." >&2
-            exit 1
-        fi
-        if [ "$(cat "$VOLUME_DIR/.turso_imported" 2>/dev/null)" != "$TURSO_IMPORT" ]; then
+        HAS_STUDENTS="$(php -r '$f=$argv[1]; if(!is_file($f)){echo 0;exit;} try{$p=new PDO("sqlite:".$f);echo (int)$p->query("SELECT COUNT(*) FROM students")->fetchColumn();}catch(Throwable $e){echo 0;}' "$VOLUME_DIR/portal.sqlite" 2>/dev/null || echo 0)"
+        if [ "${HAS_STUDENTS:-0}" -gt 0 ] && [ "$TURSO_IMPORT_FORCE" != "yes" ]; then
+            echo "[Railway Init] TURSO_IMPORT is set but $VOLUME_DIR/portal.sqlite already has $HAS_STUDENTS students: NOT copying from Turso."
+            echo "[Railway Init] You can delete TURSO_IMPORT, TURSO_DATABASE_URL and TURSO_AUTH_TOKEN from Railway -> Variables."
+        elif [ -z "$TURSO_DATABASE_URL" ] || [ -z "$TURSO_AUTH_TOKEN" ]; then
+            echo "[Railway Init] TURSO_IMPORT is set but TURSO_DATABASE_URL / TURSO_AUTH_TOKEN are missing: nothing copied."
+        elif [ "$(cat "$VOLUME_DIR/.turso_imported" 2>/dev/null)" != "$TURSO_IMPORT" ] || [ "$TURSO_IMPORT_FORCE" = "yes" ]; then
             echo "[Railway Init] Copying the data from Turso to $VOLUME_DIR/portal.sqlite (TURSO_IMPORT=$TURSO_IMPORT)..."
             if ! php /app/portal/app/turso_import.php "$VOLUME_DIR/portal.sqlite"; then
                 echo "[CRITICAL ERROR] Copy from Turso failed; not starting so no one works on old data." >&2
                 exit 1
             fi
             printf '%s' "$TURSO_IMPORT" > "$VOLUME_DIR/.turso_imported"
-        else
-            echo "[Railway Init] Turso data already copied (TURSO_IMPORT=$TURSO_IMPORT); using the volume database."
         fi
-        # From here on the portal uses only the database on the volume.
-        unset TURSO_DATABASE_URL TURSO_AUTH_TOKEN
     fi
+    # From here on the portal uses only the database on the volume.
+    unset TURSO_DATABASE_URL TURSO_AUTH_TOKEN
     if [ ! -f "$VOLUME_DIR/portal.sqlite" ]; then
         echo "[Railway Init] First boot with persistent volume: copying existing portal.sqlite to $VOLUME_DIR/portal.sqlite..."
         cp /app/portal/app/portal.sqlite "$VOLUME_DIR/portal.sqlite"
@@ -66,6 +69,21 @@ if [ -n "$VOLUME_DIR" ] && [ -d "$VOLUME_DIR" ] && [ -w "$VOLUME_DIR" ]; then
     mkdir -p "$VOLUME_DIR/uploads/cache" "$VOLUME_DIR/uploads/documents" "$VOLUME_DIR/uploads/meetings"
     echo "[Railway Init] Uploads stored on persistent volume at $VOLUME_DIR/uploads"
 fi
+
+# Postgres (Railway's Postgres service, DATABASE_URL): the first start copies every table from portal.sqlite into
+# Postgres; later starts see the copy and do nothing. The SQLite file stays on the volume as a backup.
+# PORTAL_DB=sqlite in Variables switches back to the SQLite file.
+case "$DATABASE_URL" in
+    postgres://*|postgresql://*)
+        if [ "$PORTAL_DB" != "sqlite" ]; then
+            echo "[Postgres] DATABASE_URL is set: the portal keeps its data in Postgres."
+            if ! php /app/portal/app/pg_setup.php "$PORTAL_SQLITE"; then
+                echo "[CRITICAL ERROR] Could not prepare Postgres (see the line above). Not starting, so nothing is saved in the wrong place." >&2
+                exit 1
+            fi
+        fi
+        ;;
+esac
 
 # Automatically apply any pending database migrations (001..006) idempotently on startup
 echo "[Railway Init] Running pending database migrations..."

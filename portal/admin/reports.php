@@ -79,6 +79,7 @@ if ($viewTab === 'operations') {
     <!-- Navigation Sub-Tabs -->
     <div style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-bottom:1.25rem; border-bottom:1.5px solid var(--border); padding-bottom:0.5rem;">
       <a class="btn sm primary" href="<?= h(url('admin/reports.php?tab=operations')) ?>">Operations &amp; Performance</a>
+      <a class="btn sm ghost" href="<?= h(url('admin/work_report.php')) ?>">Daily Work Report</a>
       <a class="btn sm ghost" href="<?= h(url('admin/reports.php?tab=monthly')) ?>">Monthly Archive</a>
       <a class="btn sm ghost" href="<?= h(url('admin/reports.php?tab=overview')) ?>">Processing Overview</a>
       <a class="btn sm ghost" href="<?= h(url('admin/pending_report.php')) ?>">Officer Pending Reports</a>
@@ -502,6 +503,7 @@ page_start('Monthly Reports', $u, PORTALS['admin']['label']);
   <!-- Navigation Sub-Tabs -->
   <div style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-bottom:1.25rem; border-bottom:1.5px solid var(--border); padding-bottom:0.5rem;">
     <a class="btn sm ghost" href="<?= h(url('admin/reports.php?tab=operations')) ?>">Operations &amp; Performance</a>
+    <a class="btn sm ghost" href="<?= h(url('admin/work_report.php')) ?>">Daily Work Report</a>
     <a class="btn sm primary" href="<?= h(url('admin/reports.php?tab=monthly')) ?>">Monthly Archive</a>
     <a class="btn sm ghost" href="<?= h(url('admin/reports.php?tab=overview')) ?>">Processing Overview</a>
     <a class="btn sm ghost" href="<?= h(url('admin/disabled_refunds.php')) ?>">Disabled &amp; Refunds Audit &rarr;</a>

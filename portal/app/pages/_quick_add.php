@@ -46,7 +46,7 @@ $qaSel = fn(string $k, $val) => ((string)($qaOld[$k] ?? '') === (string)$val) ? 
       <div class="qa-section-title">Program</div>
       <div class="qa-grid">
         <label class="f"><span>Destination country *</span>
-          <select name="country" required data-qa-country>
+          <select name="country" required data-qa-country data-single="<?= h(implode('|', single_officer_country_names())) ?>">
             <option value="">Choose…</option>
             <?php foreach (array_merge(portal_countries(), ['Other']) as $c): ?>
               <option <?= $qaSel('country', $c) ?>><?= h($c) ?></option>
@@ -73,14 +73,21 @@ $qaSel = fn(string $k, $val) => ((string)($qaOld[$k] ?? '') === (string)$val) ? 
       <div class="qa-section-title">Assignment</div>
       <div class="qa-grid">
         <label class="f qa-span2"><span>Counselor * <small class="muted">(from counselor records)</small></span>
-          <select name="assigned_counselor_id" required data-searchable="Search counselor…">
+          <select name="assigned_counselor_id" required data-searchable="Search counselor…" data-counselor-select>
             <option value="">Choose counselor…</option>
             <?php foreach ($qaOpts['counselor'] as $c): ?><option value="<?= (int)$c['id'] ?>" <?= $qaSel('assigned_counselor_id', $c['id']) ?>><?= h($c['name']) ?></option><?php endforeach; ?>
+            <?php foreach (extra_counselor_names() as $cn): ?><option value="name:<?= h($cn) ?>" <?= $qaSel('assigned_counselor_id', 'name:' . $cn) ?>><?= h($cn) ?></option><?php endforeach; ?>
+            <?php if (can_add_counselor_name($u)): ?><option value="__new__" <?= $qaSel('assigned_counselor_id', '__new__') ?>>+ Add counselor…</option><?php endif; ?>
           </select>
+          <?php if (can_add_counselor_name($u)): ?><input name="counselor_new" value="<?= $qaV('counselor_new') ?>" maxlength="60" placeholder="Type the counselor's name" data-counselor-new hidden><?php endif; ?>
+          <?php if (is_admin_role($u['role'] ?? null)): ?><a class="small" href="<?= h(url('admin/counselor_names.php')) ?>">Manage added counselor names</a><?php endif; ?>
         </label>
-        <label class="f"><span>Front-End Officer</span>
-          <?php if (!$qaIsLead && $qaDept === 'frontend'): ?>
-            <input value="<?= h($u['name']) ?> (you)" disabled><span class="small muted">Auto-assigned to your login</span>
+        <label class="f" data-fe-row><span>Front-End Officer</span>
+          <?php if (!$qaIsLead && $qaDept === 'frontend'): $qaLists = staff_country_lists(); ?>
+            <select name="frontend_officer_id" data-searchable="Search officer…" data-fe-pick data-me="<?= (int)$u['id'] ?>">
+              <option value=""><?= h($u['name']) ?> (you)</option>
+              <?php foreach ($qaOpts['frontend'] as $o): if ((int)$o['id'] === (int)$u['id']) continue; ?><option value="<?= (int)$o['id'] ?>" data-countries="<?= h(implode('|', $qaLists[(int)$o['id']] ?? [])) ?>" <?= $qaSel('frontend_officer_id', $o['id']) ?>><?= h($o['name']) ?></option><?php endforeach; ?>
+            </select><span class="small muted">You by default — or give it to another Front-End officer of this country</span>
           <?php else: ?>
             <select name="frontend_officer_id" data-searchable="Search officer…">
               <option value="">Not assigned yet</option>
@@ -88,7 +95,7 @@ $qaSel = fn(string $k, $val) => ((string)($qaOld[$k] ?? '') === (string)$val) ? 
             </select>
           <?php endif; ?>
         </label>
-        <label class="f"><span>Back-End Officer</span>
+        <label class="f"><span data-be-label data-two="Back-End Officer" data-one="Processing Officer">Back-End Officer</span>
           <?php if (!$qaIsLead && $qaDept !== 'frontend'): ?>
             <input value="<?= h($u['name']) ?> (you)" disabled><span class="small muted">Auto-assigned to your login</span>
           <?php else: ?>

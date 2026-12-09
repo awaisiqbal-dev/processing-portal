@@ -67,6 +67,36 @@ function team_label(?string $dept): string {
     return match ($dept) { 'frontend' => 'Front End', 'backend' => 'Back End', 'counselor' => 'Counselling', default => '—' };
 }
 
+/** The country an officer works on: set in Team, else the country of most of their students. */
+function officer_country(array $user): ?string {
+    $c = json_decode((string)($user['countries'] ?? ''), true);
+    if (is_array($c) && count($c) === 1) return (string)reset($c);
+    return staff_home_countries()[(int)($user['id'] ?? 0)] ?? null;
+}
+
+/** Team shown for an officer: "China" for a single-officer country (no Front End / Back End there), else Front End / Back End. */
+function officer_team_label(array $user): string {
+    $c = officer_country($user);
+    if ($c !== null && is_single_officer_country($c)) return $c . ' · one officer per student';
+    return team_label($user['department'] ?? 'backend');
+}
+
+/** Super Admin: which country a Processing Officer works on. A single-officer country (China) has no Front End / Back End. */
+function set_officer_country(array $actor, int $id, string $country): array {
+    if (($actor['role'] ?? '') !== 'super_admin') return ['ok' => false, 'error' => 'Only the Super Admin can change this.'];
+    $t = q("SELECT * FROM users WHERE id = ? AND role IN ('processing_staff','officer')", [$id])->fetch();
+    if (!$t) return ['ok' => false, 'error' => 'Only a Processing Officer works on one country.'];
+    $country = trim($country);
+    $valid = null;
+    foreach (portal_countries(true) as $c) if (strcasecmp($c, $country) === 0) $valid = $c;
+    if ($country !== '' && $valid === null) return ['ok' => false, 'error' => 'Choose a country from the list.'];
+    $old = officer_country($t);
+    q('UPDATE users SET countries = ? WHERE id = ?', [$valid ? json_encode([$valid]) : null, $id]);
+    if ($valid && is_single_officer_country($valid) && ($t['department'] ?? '') !== 'backend') q("UPDATE users SET department = 'backend' WHERE id = ?", [$id]);
+    staff_log($id, 'details', 'Country: ' . ($old ?? '—'), $valid ?? '—', 0, null, (int)$actor['id']);
+    return ['ok' => true, 'message' => $valid ? $t['name'] . ' works on ' . $valid . ($valid && is_single_officer_country($valid) ? ' — one Processing Officer per student, no Front End / Back End.' : '.') : 'Country cleared.'];
+}
+
 function user_perms(array $u): array {
     $role = $u['role'] ?? '';
     if ($role === 'super_admin') return array_keys(PERMISSIONS);
@@ -241,14 +271,17 @@ function create_staff_member(array $actor, array $in): array {
     $username = strtolower(trim((string)($in['username'] ?? '')));
     if ($username === '' && $d['name'] !== '') $username = suggest_username($d['name']);
     if ($err) return ['ok' => false, 'error' => implode(' ', $err)];
-    $dept = dept_for_role($role, $in['department'] ?? null);
+    $offCountry = $role === 'processing_staff' ? trim((string)($in['officer_country'] ?? '')) : '';
+    if ($offCountry !== '' && !in_array($offCountry, portal_countries(true), true)) return ['ok' => false, 'error' => 'Choose the country they work on from the list.'];
+    $dept = is_single_officer_country($offCountry) ? 'backend' : dept_for_role($role, $in['department'] ?? null);   // China: one officer, no Front End / Back End
     $res = create_staff_user($actor, $d['name'], $username, $role, $dept);
     if (!$res['ok']) return $res;
     $id = (int)$res['user_id'];
     $perms = in_array($role, CONFIGURABLE_PERM_ROLES, true) ? json_encode(clean_perm_list($in['perms'] ?? [])) : null;
     q('UPDATE users SET email = ?, phone = ?, branch = ?, job_title = ?, permissions = ? WHERE id = ?',
       [$d['email'], $d['phone'], $d['branch'], $d['job_title'], $perms, $id]);
-    staff_log($id, 'created', null, STAFF_ROLE_OPTIONS[$role] . (is_officer_like_role($role) ? ' · ' . team_label($dept) : ''), 0, null, (int)$actor['id']);
+    if ($offCountry !== '') q('UPDATE users SET countries = ? WHERE id = ?', [json_encode([$offCountry]), $id]);
+    staff_log($id, 'created', null, STAFF_ROLE_OPTIONS[$role] . (is_officer_like_role($role) ? ' · ' . ($offCountry !== '' && is_single_officer_country($offCountry) ? $offCountry : team_label($dept) . ($offCountry !== '' ? ' · ' . $offCountry : '')) : ''), 0, null, (int)$actor['id']);
     if ($role === 'pms_lead') {
         $valid = array_values(array_unique(array_merge(all_countries(), portal_countries(true))));
         $lc = array_values(array_filter(array_map('strval', (array)($in['lead_countries'] ?? [])), fn($c) => in_array($c, $valid, true)));
@@ -329,7 +362,7 @@ function notify_students_given(int $toId, string $fromName, int $feCount, int $b
  * who carries on from where the case is. Every move is kept in the student's assignment history.
  * $which: 'fe' | 'be' | 'all' | 'some' (then $ids).
  */
-function transfer_cases(array $actor, int $fromId, int $toId, string $which, array $ids, string $note): array {
+function transfer_cases(array $actor, int $fromId, int $toId, string $which, array $ids, string $note, string $country = ''): array {
     if (!function_exists('can_change_assignments') || !can_change_assignments($actor)) return ['ok' => false, 'error' => 'You cannot transfer cases.'];
     $from = q("SELECT id, name, role FROM users WHERE id = ? AND role != 'student'", [$fromId])->fetch();
     if (!$from) return ['ok' => false, 'error' => 'Person not found.'];
@@ -348,16 +381,20 @@ function transfer_cases(array $actor, int $fromId, int $toId, string $which, arr
     try {
         $nFe = move_students_slot($fe, 'frontend_officer_id', $toId, (int)$actor['id'], $why);
         $nBe = move_students_slot($be, 'officer_id', $toId, (int)$actor['id'], $why);
+        $nCountry = 0;   // "Move them to <country>": the transferred students change process too
+        if (trim($country) !== '') foreach (array_unique(array_merge($fe, $be)) as $sid) $nCountry += (int)set_student_country((int)$sid, $country, (int)$actor['id'], $why);
+        foreach (array_unique(array_merge($fe, $be)) as $sid) single_officer_normalize((int)$sid, (int)$actor['id'], $why);   // China: one Processing Officer
         $pdo->commit();
     } catch (Throwable $e) { $pdo->rollBack(); throw $e; }
     $n = $nFe + $nBe;
+    if (!$n && $nCountry) return ['ok' => true, 'moved' => 0, 'message' => $nCountry . ' student' . ($nCountry === 1 ? '' : 's') . ' moved to ' . $country . '.'];
     if ($n) {
         staff_log($fromId, 'team', null, 'Cases transferred to ' . $to['name'], $n, $note ?: null, (int)$actor['id']);
         staff_log($toId, 'team', null, 'Cases received from ' . $from['name'], $n, $note ?: null, (int)$actor['id']);
         log_activity('user', $fromId, 'cases_transferred', null, ['to' => $toId, 'front_end' => $nFe, 'back_end' => $nBe, 'note' => $note], (int)$actor['id']);
         notify_students_given($toId, $from['name'], $nFe, $nBe, $note !== '' ? $note : 'case transfer', $actor);
     }
-    return ['ok' => true, 'moved' => $n, 'message' => $n ? $n . ' case' . ($n === 1 ? '' : 's') . ' transferred to ' . $to['name'] . '. They have been notified.' : 'Nothing changed — those cases already belong to ' . $to['name'] . '.'];
+    return ['ok' => true, 'moved' => $n, 'message' => $n ? $n . ' case' . ($n === 1 ? '' : 's') . ' transferred to ' . $to['name'] . '. They have been notified.' . ($nCountry ? ' ' . $nCountry . ' moved to ' . $country . '.' : '') : 'Nothing changed — those cases already belong to ' . $to['name'] . '.'];
 }
 
 /** Students handed over or transferred to this person recently, grouped by when and from whom. */

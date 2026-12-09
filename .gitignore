@@ -20,19 +20,9 @@ credentials_*.txt
 *.secret
 
 # Explicitly INCLUDE the active SQLite database for Private GitHub -> Railway deployment
-# (removed for public copy) portal.sqlite stays ignored
+!portal/app/portal.sqlite
 
 storage_secure/
 
 portal/storage_secure/
 *.csv
-
-# --- Public portfolio copy: real data is NEVER committed ---
-portal/app/portal.sqlite
-portal/app/portal.sqlite-*
-Portal_Login_Credentials.pdf
-Processing_Portal_Live_Handout.pdf
-portal/app/migrations/seed_006_multi_country.json
-portal/app/migrations/data_017_sheets_11nov.json
-portal/uploads/documents/*
-!portal/uploads/documents/.gitkeep

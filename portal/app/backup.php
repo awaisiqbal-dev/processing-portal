@@ -55,7 +55,7 @@ function backup_inventory(): array {
     $cdir = function_exists('secure_consents_storage_dir') ? secure_consents_storage_dir() : null;
     foreach (q('SELECT file_path FROM consent_documents') as $d) $count(backup_resolve($d['file_path'], $cdir), 'consents');
     foreach (q("SELECT meeting_video_path FROM students WHERE meeting_video_path IS NOT NULL AND meeting_video_path != ''") as $d) $count(backup_resolve($d['meeting_video_path']), 'videos');
-    $dbPath = (string)(db()->query('PRAGMA database_list')->fetch()['file'] ?? '');
+    $dbPath = db() instanceof PgPortalPDO ? '' : (string)(db()->query('PRAGMA database_list')->fetch()['file'] ?? '');
     if ($dbPath && is_file($dbPath)) $inv['db_bytes'] = filesize($dbPath);
     return $inv;
 }
@@ -120,6 +120,7 @@ function backup_build(array $u, bool $withVideos): array {
 
     // 1. database — a consistent snapshot
     if (db() instanceof TursoPDO) turso_snapshot($dbCopy);
+    elseif (db() instanceof PgPortalPDO) { require_once APP . '/pg_setup.php'; pg_export_sqlite(db(), $dbCopy); }   // Postgres → portal.sqlite
     else try { db()->exec('VACUUM INTO ' . db()->quote($dbCopy)); }
     catch (Throwable) { $src = (string)(db()->query('PRAGMA database_list')->fetch()['file'] ?? ''); if (!$src || !copy($src, $dbCopy)) throw new RuntimeException('Could not copy the database.'); }
     $zip->addFile($dbCopy, $root . 'database/portal.sqlite');

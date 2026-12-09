@@ -329,6 +329,90 @@ function staff_options(): array {
     return $cache;
 }
 
+/** The country each officer mainly works on: their countries in Team if set, else the country most of their students are in. */
+function staff_home_countries(): array {
+    static $map = null;
+    if ($map !== null) return $map;
+    $map = [];
+    foreach (q("SELECT id, countries FROM users WHERE role IN ('pms_lead','processing_staff','officer') AND COALESCE(countries, '') != ''")->fetchAll() as $row) {
+        $c = json_decode((string)$row['countries'], true);
+        if (is_array($c) && count($c) === 1) $map[(int)$row['id']] = (string)reset($c);
+    }
+    foreach (['frontend_officer_id', 'officer_id'] as $col) {
+        foreach (q("SELECT $col AS uid, country, COUNT(*) n FROM students WHERE $col IS NOT NULL AND COALESCE(country, '') != '' GROUP BY $col, country ORDER BY n DESC")->fetchAll() as $row) {
+            $map[(int)$row['uid']] ??= (string)$row['country'];
+        }
+    }
+    return $map;
+}
+
+/** Countries each officer works on (lower case): the ones ticked in Team, else the country most of their students are in. */
+function staff_country_lists(): array {
+    static $map = null;
+    if ($map !== null) return $map;
+    $map = [];
+    foreach (q("SELECT id, countries FROM users WHERE role IN ('pms_lead','processing_staff','officer') AND COALESCE(countries, '') != ''")->fetchAll() as $row) {
+        $c = json_decode((string)$row['countries'], true);
+        if (is_array($c) && $c) $map[(int)$row['id']] = array_values(array_unique(array_map(fn($x) => mb_strtolower(trim((string)$x)), $c)));
+    }
+    foreach (staff_home_countries() as $id => $c) $map[$id] ??= [mb_strtolower(trim($c))];
+    return $map;
+}
+
+/** A Front-End officer's own login (not Admin / PMS Lead, not a view-only account). */
+function is_frontend_officer(array $u): bool {
+    return in_array($u['role'] ?? '', ['processing_staff', 'officer'], true)
+        && (string)($u['department'] ?? 'backend') === 'frontend' && !user_is_read_only($u);
+}
+
+/**
+ * Front-End officers a Front-End officer may give a student of $country to: themselves and the other Front-End officers
+ * who work on that country (Team countries, else the country of their students).
+ */
+function frontend_choices(array $actor, string $country): array {
+    $all = staff_options()['frontend'];
+    $lists = staff_country_lists();
+    $c = mb_strtolower(trim($country));
+    $me = (int)($actor['id'] ?? 0);
+    $same = array_values(array_filter($all, fn($o) => (int)$o['id'] !== $me && $c !== '' && in_array($c, $lists[(int)$o['id']] ?? [], true)));
+    $sameIds = array_map(fn($o) => (int)$o['id'], $same);
+    return array_values(array_filter($all, fn($o) => (int)$o['id'] === $me || in_array((int)$o['id'], $sameIds, true)));
+}
+
+/** A Front-End officer gives one of their students to another Front-End officer of the same country (kept in history). */
+function change_frontend_by_officer(array $actor, int $studentId, int $newId, ?string $note = null): array {
+    if (!is_frontend_officer($actor)) return ['ok' => false, 'error' => 'Only a Front-End officer can do this.'];
+    $st = q('SELECT * FROM students WHERE id = ?', [$studentId])->fetch();
+    if (!$st) return ['ok' => false, 'error' => 'Student not found.'];
+    if (is_single_officer_country((string)$st['country'])) return ['ok' => false, 'error' => 'This country has one Processing Officer per student; ask the PMS Lead.'];
+    $ids = array_map(fn($o) => (int)$o['id'], frontend_choices($actor, (string)$st['country']));
+    if (!in_array($newId, $ids, true)) return ['ok' => false, 'error' => 'Choose a Front-End officer from the list.'];
+    $oldId = (int)($st['frontend_officer_id'] ?? 0) ?: null;
+    if ($oldId === $newId) return ['ok' => true, 'changed' => 0];
+    $names = staff_name_map();
+    q('UPDATE students SET frontend_officer_id = ?, frontend_officer_name = ?, updated_at = ? WHERE id = ?', [$newId, $names[$newId] ?? null, now(), $studentId]);
+    record_assignment_change($studentId, 'frontend_officer_id', $oldId, $oldId ? ($names[$oldId] ?? null) : ($st['frontend_officer_name'] ?: null), $newId, $names[$newId] ?? null, (int)$actor['id'], $note);
+    log_activity('student', $studentId, 'assignment_changed', ['frontend_officer_id' => $oldId], ['frontend_officer_id' => $newId], (int)$actor['id']);
+    if ($newId !== (int)$actor['id']) {
+        create_notification($newId, 'student_assigned', 'New student assigned: ' . $st['name'], "{$actor['name']} assigned {$st['name']} to you as Front-End Processing Officer.", $studentId);
+    }
+    return ['ok' => true, 'changed' => 1, 'name' => $names[$newId] ?? ''];
+}
+
+/** Moves a student to another country (process); kept in the assignment history. Returns true when it changed. */
+function set_student_country(int $studentId, string $country, int $actorId, ?string $note): bool {
+    $country = trim($country);
+    $valid = null;
+    foreach (portal_countries(true) as $c) if (strcasecmp($c, $country) === 0) $valid = $c;
+    if ($valid === null) return false;
+    $old = (string)q('SELECT country FROM students WHERE id = ?', [$studentId])->fetchColumn();
+    if (strcasecmp(trim($old), $valid) === 0) return false;
+    q('UPDATE students SET country = ?, updated_at = ? WHERE id = ?', [$valid, now(), $studentId]);
+    record_assignment_change($studentId, 'country', null, $old !== '' ? $old : null, null, $valid, $actorId, $note);
+    log_activity('student', $studentId, 'country_changed', ['country' => $old], ['country' => $valid], $actorId);
+    return true;
+}
+
 function can_change_assignments(array $u): bool {
     return ($u['role'] ?? '') === 'super_admin' || (in_array($u['role'] ?? '', ['admin', 'pms_lead'], true) && user_can($u, 'students.assign'));
 }
@@ -362,6 +446,14 @@ function change_assignments(array $actor, int $studentId, array $new, ?string $n
         'assigned_pms_lead_id'  => "role IN ('pms_lead','admin','super_admin')",
     ];
     $set = [];
+    $countryMoved = false;
+    if (isset($new['country']) && trim((string)$new['country']) !== '') {   // transfer to another country (process)
+        $ok = false;
+        foreach (portal_countries(true) as $c) if (strcasecmp($c, trim((string)$new['country'])) === 0) $ok = true;
+        if (!$ok) return ['ok' => false, 'error' => 'Choose a country from the list.'];
+        $countryMoved = set_student_country($studentId, (string)$new['country'], (int)$actor['id'], $note);
+    }
+    unset($new['country']);
     foreach ($new as $field => $val) {
         if (!isset(ASSIGNMENT_FIELDS[$field])) continue;
         $val = (int)$val ?: null;
@@ -376,7 +468,7 @@ function change_assignments(array $actor, int $studentId, array $new, ?string $n
         if ($field === 'assigned_counselor_id') $set['counselor'] = $val ? ($names[$val] ?? null) : ($st['counselor'] ?? null);
         record_assignment_change($studentId, $field, $oldId, $oldName, $val, $val ? ($names[$val] ?? null) : null, (int)$actor['id'], $note);
     }
-    if (!$set) return ['ok' => true, 'changed' => 0];
+    if (!$set) return ['ok' => true, 'changed' => ($countryMoved ? 1 : 0) + (single_officer_normalize($studentId, (int)$actor['id'], $note) ? 1 : 0)];
     $sql = implode(', ', array_map(fn($c) => "$c = ?", array_keys($set)));
     q("UPDATE students SET $sql, updated_at = ? WHERE id = ?", array_merge(array_values($set), [now(), $studentId]));
     log_activity('student', $studentId, 'assignment_changed', null, $set, (int)$actor['id']);
@@ -387,7 +479,8 @@ function change_assignments(array $actor, int $studentId, array $new, ?string $n
             create_notification((int)$set[$f], 'student_assigned', 'New student assigned: ' . $st['name'], "{$actor['name']} assigned {$st['name']} to you as " . ASSIGNMENT_FIELDS[$f] . '.', $studentId);
         }
     }
-    return ['ok' => true, 'changed' => count($set)];
+    single_officer_normalize($studentId, (int)$actor['id'], $note);   // China: one Processing Officer, no front-end slot
+    return ['ok' => true, 'changed' => count($set) + ($countryMoved ? 1 : 0)];
 }
 
 function assignment_history(int $studentId): array {
@@ -400,6 +493,55 @@ function counselor_id_by_name(?string $name): ?int {
     if ($name === '') return null;
     $id = q("SELECT id FROM users WHERE role = 'counselor' AND LOWER(TRIM(name)) = LOWER(?) LIMIT 1", [$name])->fetchColumn();
     return $id ? (int)$id : null;
+}
+
+/** Counselor names typed in with "+ Add counselor…" (counselors who have no portal login). Kept in setting custom_counselors. */
+function custom_counselor_names(): array {
+    $list = json_decode((string)setting('custom_counselors', '[]'), true);
+    $out = [];
+    foreach (is_array($list) ? $list : [] as $n) {
+        $n = trim((string)$n);
+        if ($n !== '' && !in_array(mb_strtolower($n), array_map('mb_strtolower', $out), true)) $out[] = $n;
+    }
+    return $out;
+}
+
+/** Added counselor names that are not also a counselor login, sorted by name (for the counselor dropdowns). */
+function extra_counselor_names(): array {
+    $accounts = array_map(fn($c) => mb_strtolower(trim((string)$c['name'])), staff_options()['counselor']);
+    $out = array_values(array_filter(custom_counselor_names(), fn($n) => !in_array(mb_strtolower($n), $accounts, true)));
+    usort($out, 'strcasecmp');
+    return $out;
+}
+
+/** Can this user add a counselor name from the student sheet / Add Student? (staff who can edit students; not counselors or students) */
+function can_add_counselor_name(array $u): bool {
+    return !in_array($u['role'] ?? '', ['counselor', 'student'], true) && !user_is_read_only($u);
+}
+
+/** Adds a counselor name to the list. Returns the saved name (an existing match is reused), or null if the name is not valid. */
+function add_counselor_name(string $name, array $actor): ?string {
+    if (!can_add_counselor_name($actor)) return null;
+    $name = trim(preg_replace('/\s+/u', ' ', $name));
+    if (mb_strlen($name) < 2 || mb_strlen($name) > 60 || !preg_match('/^[\p{L} .\'-]+$/u', $name)) return null;
+    foreach (staff_options()['counselor'] as $c) if (mb_strtolower(trim((string)$c['name'])) === mb_strtolower($name)) return (string)$c['name'];
+    $list = custom_counselor_names();
+    foreach ($list as $n) if (mb_strtolower($n) === mb_strtolower($name)) return $n;
+    $list[] = $name;
+    set_setting('custom_counselors', json_encode(array_values($list)));
+    log_activity('counselor_name', null, 'added', null, ['name' => $name], (int)($actor['id'] ?? 0) ?: null);
+    return $name;
+}
+
+/** Removes an added counselor name from the dropdowns (Admin / Super Admin). Students who already have it keep it. */
+function remove_counselor_name(string $name, array $actor): bool {
+    if (!is_admin_role($actor['role'] ?? null)) return false;
+    $list = custom_counselor_names();
+    $keep = array_values(array_filter($list, fn($n) => mb_strtolower($n) !== mb_strtolower(trim($name))));
+    if (count($keep) === count($list)) return false;
+    set_setting('custom_counselors', json_encode($keep));
+    log_activity('counselor_name', null, 'removed', ['name' => trim($name)], null, (int)($actor['id'] ?? 0) ?: null);
+    return true;
 }
 
 // =========================================================================
@@ -426,7 +568,7 @@ function student_name_parts(array $r): array {
 
 /**
  * Creates a student from the short registration form with role-based assignment:
- *  - Front-end login: front-end officer = the logged-in user (locked); back-end officer is chosen.
+ *  - Front-end login: front-end officer = the logged-in user, or another Front-End officer of that country; back-end officer is chosen.
  *  - Back-end login:  back-end officer = the logged-in user (locked); front-end officer is chosen.
  *  - Admin / PMS Lead: both are chosen.
  */
@@ -459,19 +601,38 @@ function quick_register_student(array $actor, array $in): array {
     $received = trim((string)($in['received_date'] ?? '')) ?: date('Y-m-d');
     if (!valid_date($received)) $errors[] = 'Registration date is not valid.';
 
-    $counselorId = (int)($in['assigned_counselor_id'] ?? 0) ?: null;
-    if ($counselorId && !in_array($counselorId, $cnIds, true)) $errors[] = 'Choose a counselor from the list.';
-    if (!$counselorId) $errors[] = 'Choose the counselor.';
+    // Counselor: a counselor login (id), a name added earlier ("name:<Name>") or a new name typed after "+ Add counselor…"
+    $cnRaw = trim((string)($in['assigned_counselor_id'] ?? ''));
+    $counselorId = null; $counselorName = null;
+    if ($cnRaw === '__new__') {
+        $counselorName = add_counselor_name((string)($in['counselor_new'] ?? ''), $actor);
+        if ($counselorName === null) $errors[] = 'Type the counselor name (letters only).';
+        else $counselorId = counselor_id_by_name($counselorName);
+    } elseif (str_starts_with($cnRaw, 'name:')) {
+        foreach (custom_counselor_names() as $cn) if (mb_strtolower($cn) === mb_strtolower(substr($cnRaw, 5))) $counselorName = $cn;
+        if ($counselorName === null) $errors[] = 'Choose a counselor from the list.';
+    } else {
+        $counselorId = (int)$cnRaw ?: null;
+        if ($counselorId && !in_array($counselorId, $cnIds, true)) $errors[] = 'Choose a counselor from the list.';
+        if (!$counselorId) $errors[] = 'Choose the counselor.';
+    }
 
     $myDept = (string)($actor['department'] ?? 'backend');
     $isLead = in_array($actor['role'] ?? '', ['super_admin', 'admin', 'pms_lead'], true);
     $fe = (int)($in['frontend_officer_id'] ?? 0) ?: null;
     $be = (int)($in['officer_id'] ?? 0) ?: null;
     if (!$isLead) {
-        if ($myDept === 'frontend') $fe = (int)$actor['id']; else $be = (int)$actor['id'];
+        if ($myDept === 'frontend') {   // themselves, unless they picked another Front-End officer of the student's country
+            $feChoices = array_map(fn($o) => (int)$o['id'], frontend_choices($actor, $country));
+            $fe = ($fe && in_array($fe, $feChoices, true)) ? $fe : (int)$actor['id'];
+        } else $be = (int)$actor['id'];
+    }
+    if (is_single_officer_country($country) && $fe) {   // China: one Processing Officer per student
+        if (!$be && (in_array($fe, $beIds, true) || in_array($fe, $feIds, true) || $fe === (int)$actor['id'])) $be = $fe;
+        $fe = null;
     }
     if ($fe && !in_array($fe, $feIds, true) && $fe !== (int)$actor['id']) $errors[] = 'Choose a valid front-end officer.';
-    if ($be && !in_array($be, $beIds, true) && $be !== (int)$actor['id']) $errors[] = 'Choose a valid back-end officer.';
+    if ($be && !in_array($be, $beIds, true) && $be !== (int)$actor['id'] && !(is_single_officer_country($country) && in_array($be, $feIds, true))) $errors[] = 'Choose a valid back-end officer.';
 
     // Duplicate guard: same name + same phone or email
     if (!$errors && ($phone !== '' || $email !== '')) {
@@ -494,7 +655,7 @@ function quick_register_student(array $actor, array $in): array {
         'email'                 => $email ?: null,
         'received_date'         => $received,
         'assigned_counselor_id' => $counselorId,
-        'counselor'             => $counselorId ? ($names[$counselorId] ?? null) : null,
+        'counselor'             => $counselorId ? ($names[$counselorId] ?? $counselorName) : $counselorName,
         'frontend_officer_id'   => $fe,
         'frontend_officer_name' => $fe ? ($names[$fe] ?? null) : null,
         'officer_id'            => $be,
@@ -769,6 +930,60 @@ function ordinal_label(int $n): string {
     return $n . (in_array($n % 100, [11, 12, 13], true) ? 'th' : ([1 => 'st', 2 => 'nd', 3 => 'rd'][$n % 10] ?? 'th'));
 }
 
+/** Countries where one Processing Officer handles a student from start to end (no Front-End / Back-End split).
+ *  Their officer is kept in students.officer_id; frontend_officer_id stays empty. */
+const SINGLE_OFFICER_COUNTRIES = ['china'];
+function is_single_officer_country(?string $country): bool {
+    return in_array(mb_strtolower(trim((string)$country)), SINGLE_OFFICER_COUNTRIES, true);
+}
+/** Officer tags in lists: "PO <name>" for China (one Processing Officer), else "FE <name>" and "BE <name>".
+ *  $mode: 'lines' (two officer-line divs), 'br' (line break between) or 'inline' (" · " between). */
+function officer_tags_html(?string $country, ?string $feName, ?string $beName, string $mode = 'inline', string $empty = '—', string $emptyFe = '—'): string {
+    if (is_single_officer_country($country)) {
+        $po = '<span class="tag-be" title="Processing Officer">PO</span> ' . ($mode === 'lines' ? '<b>' . h($beName ?: $empty) . '</b>' : h($beName ?: $empty));
+        return $mode === 'lines' ? '<div class="officer-line">' . $po . '</div>' : $po;
+    }
+    $fe = '<span class="tag-fe">FE</span> ' . ($mode === 'lines' ? '<b>' . h($feName ?: $emptyFe) . '</b>' : h($feName ?: $emptyFe));
+    $be = '<span class="tag-be">BE</span> ' . ($mode === 'lines' ? '<b>' . h($beName ?: $empty) . '</b>' : h($beName ?: $empty));
+    return match ($mode) {
+        'lines' => '<div class="officer-line">' . $fe . '</div><div class="officer-line">' . $be . '</div>',
+        'br'    => $fe . '<br>' . $be,
+        default => $fe . ' · ' . $be,
+    };
+}
+
+/** Names of the single-officer countries as the portal writes them (for the forms' scripts). */
+function single_officer_country_names(): array {
+    return array_values(array_filter(array_unique(array_merge(portal_countries(true), ['China'])), 'is_single_officer_country'));
+}
+/** For a student in a single-officer country: a front-end officer becomes the Processing Officer (if none yet) and
+ *  the front-end slot is cleared. Recorded in the assignment history. Returns true when something changed. */
+function single_officer_normalize(int $studentId, ?int $actorId = null, ?string $note = null): bool {
+    $s = q('SELECT country, officer_id, frontend_officer_id, frontend_officer_name FROM students WHERE id = ?', [$studentId])->fetch();
+    if (!$s || !is_single_officer_country($s['country']) || (!$s['frontend_officer_id'] && !$s['frontend_officer_name'])) return false;
+    $fe = $s['frontend_officer_id'] ? (int)$s['frontend_officer_id'] : null;
+    $be = $s['officer_id'] ? (int)$s['officer_id'] : null;
+    $names = staff_name_map();
+    $note = $note ?: $s['country'] . ' has one Processing Officer per student';
+    if (!$be && $fe) {
+        q('UPDATE students SET officer_id = ? WHERE id = ?', [$fe, $studentId]);
+        record_assignment_change($studentId, 'officer_id', null, null, $fe, $names[$fe] ?? null, $actorId, $note);
+    }
+    q('UPDATE students SET frontend_officer_id = NULL, frontend_officer_name = NULL, updated_at = ? WHERE id = ?', [now(), $studentId]);
+    if ($fe) record_assignment_change($studentId, 'frontend_officer_id', $fe, $names[$fe] ?? null, null, null, $actorId, $note);
+    return true;
+}
+
+/** Countries whose payments have their own names instead of 1st / 2nd / 3rd (China: an Initial and a Final payment). */
+const NAMED_PAYMENTS = ['china' => [1 => 'Initial', 2 => 'Final']];
+function named_payments(?string $country): ?array {
+    return NAMED_PAYMENTS[mb_strtolower(trim((string)$country))] ?? null;
+}
+/** "1st" / "2nd" … or, for China, "Initial" / "Final". */
+function payment_name(int $n, ?string $country): string {
+    return named_payments($country)[$n] ?? ordinal_label($n);
+}
+
 /**
  * Payment rows for a student. Saved rows win; for students never updated here the 1st/2nd/3rd rows
  * are read from the old sheet columns (consult1 = "1st / 2nd Installment Received", installment_N = amount).
@@ -794,7 +1009,8 @@ function student_payments(array $r): array {
     $rows = [];
     $sheetMax = 0;
     for ($n = 1; $n <= 4; $n++) if (trim((string)($r['installment_' . $n] ?? '')) !== '') $sheetMax = $n;
-    $max = max(3, $saved ? max(array_keys($saved)) : 0, $sheetMax);
+    $named = named_payments($r['country'] ?? null);   // China: only the Initial and the Final payment
+    $max = max($named ? count($named) : 3, $saved ? max(array_keys($saved)) : 0, $sheetMax);
     for ($n = 1; $n <= $max; $n++) {
         if (isset($saved[$n])) { $rows[$n] = $saved[$n]; continue; }
         $amt = clean_amount($r['installment_' . $n] ?? '');
@@ -823,6 +1039,9 @@ function payment_summary(array $rows): array {
 function save_payment(array $actor, int $studentId, int $no, string $status, ?string $amount, ?string $date, ?string $method, ?string $note): array {
     if (!can_update_journey($actor)) return ['ok' => false, 'error' => 'You have read-only access to payments.'];
     if ($no < 1 || $no > 12) return ['ok' => false, 'error' => 'Unknown payment number.'];
+    $named = named_payments((string)q('SELECT country FROM students WHERE id = ?', [$studentId])->fetchColumn());
+    if ($named && !isset($named[$no]) && !q('SELECT 1 FROM student_payments WHERE student_id = ? AND installment_no = ?', [$studentId, $no])->fetchColumn())
+        return ['ok' => false, 'error' => 'This country has only the ' . implode(' and ', $named) . ' payment.'];
     if (!in_array($status, ['Pending', 'Received', 'Partially received', 'Waived'], true)) return ['ok' => false, 'error' => 'Choose a payment status.'];
     if ($date !== null && $date !== '' && !valid_date($date)) return ['ok' => false, 'error' => 'Payment date is not valid.'];
     $amount = trim(mb_substr((string)$amount, 0, 40));
@@ -962,7 +1181,7 @@ function distinct_values(string $column, int $limit = 30): array {
     static $cache = [];
     if (!in_array($column, $allowed, true)) return [];
     if (isset($cache[$column])) return $cache[$column];
-    $vals = cache_remember("distinct_{$column}_{$limit}", 600, fn() => q("SELECT TRIM($column) AS v, COUNT(*) AS c FROM students WHERE $column IS NOT NULL AND TRIM($column) != '' AND LENGTH(TRIM($column)) <= 60 GROUP BY LOWER(TRIM($column)) ORDER BY c DESC LIMIT " . (int)$limit)->fetchAll(PDO::FETCH_COLUMN));
+    $vals = cache_remember("distinct_{$column}_{$limit}", 600, fn() => q("SELECT MIN(TRIM($column)) AS v, COUNT(*) AS c FROM students WHERE $column IS NOT NULL AND TRIM($column) != '' AND LENGTH(TRIM($column)) <= 60 GROUP BY LOWER(TRIM($column)) ORDER BY c DESC LIMIT " . (int)$limit)->fetchAll(PDO::FETCH_COLUMN));
     return $cache[$column] = $vals;
 }
 

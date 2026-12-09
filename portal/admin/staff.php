@@ -18,7 +18,7 @@ if (is_post()) {
             flash('Added ' . $n . ' as ' . (STAFF_ROLE_OPTIONS[$rl] ?? role_label($rl)) . '.');
             redirect('admin/staff.php#cred');
         }
-        $_SESSION['staff_add_old'] = array_intersect_key($_POST, array_flip(['name', 'username', 'email', 'phone', 'role', 'department', 'branch', 'job_title', 'perms', 'lead_countries']));
+        $_SESSION['staff_add_old'] = array_intersect_key($_POST, array_flip(['name', 'username', 'email', 'phone', 'role', 'department', 'branch', 'job_title', 'perms', 'lead_countries', 'officer_country']));
         flash($res['error'], 'bad');
         redirect('admin/staff.php?add=1#add-person');
     }
@@ -207,7 +207,7 @@ page_start('Staff and admins', $u, PORTALS[$u['role']]['label']);
         <td>
           <?php if (is_admin_role($p['role'])): ?><span class="pill ok"><?= h(role_label($p['role'])) ?></span>
           <?php elseif ($p['role'] === 'counselor'): ?><span class="pill acc">Counselor</span>
-          <?php else: ?><?= h(STAFF_ROLE_OPTIONS[$role] ?? role_label($role)) ?> <span class="pill sm <?= $dept === 'frontend' ? 'acc' : '' ?>"><?= h(team_label($dept)) ?></span><?php endif; ?>
+          <?php else: ?><?= h(STAFF_ROLE_OPTIONS[$role] ?? role_label($role)) ?> <span class="pill sm <?= $dept === 'frontend' ? 'acc' : '' ?>"><?= h(officer_team_label($p)) ?></span><?php endif; ?>
         </td>
         <td class="small">
           <?php if ($p['role'] === 'super_admin'): ?>Full access
@@ -322,7 +322,16 @@ page_start('Staff and admins', $u, PORTALS[$u['role']]['label']);
         <label class="role-card"><input type="radio" name="role" value="<?= $rk ?>" <?= $oldRole === $rk ? 'checked' : '' ?> <?= $rk === 'admin' && $adminTaken ? 'disabled' : '' ?>><span><b><?= h($rl) ?></b><small><?= h($rd) ?></small></span></label>
       <?php endforeach; ?>
     </div>
-    <div class="fields" data-show-for="processing_staff pms_lead" style="margin-top:12px">
+    <div class="fields" data-show-for="processing_staff" style="margin-top:12px">
+      <label class="f"><span>Country they work on</span>
+        <select name="officer_country" data-officer-country data-single="<?= h(implode('|', single_officer_country_names())) ?>">
+          <option value="">Choose country…</option>
+          <?php foreach (portal_countries() as $c): ?><option value="<?= h($c) ?>" <?= ($old['officer_country'] ?? '') === $c ? 'selected' : '' ?>><?= h($c) ?></option><?php endforeach; ?>
+        </select>
+        <small class="muted" data-single-note hidden>One Processing Officer handles each student from start to end — no Front End / Back End.</small>
+      </label>
+    </div>
+    <div class="fields" data-show-for="processing_staff pms_lead" style="margin-top:12px" data-team-field>
       <div class="f"><span>Team</span>
         <div class="seg" role="radiogroup" aria-label="Team">
           <label><input type="radio" name="department" value="frontend" <?= ($old['department'] ?? '') === 'frontend' ? 'checked' : '' ?>><span>Front End</span></label>
@@ -357,7 +366,9 @@ page_start('Staff and admins', $u, PORTALS[$u['role']]['label']);
 <section class="panel" id="system">
   <div class="panel-h"><h2>System</h2><p>Where the data is kept and how sign-in is protected.</p></div>
   <div class="sys-rows small">
-    <?php if (turso_enabled()): ?>
+    <?php if (db() instanceof PgPortalPDO): $pgc = pg_config(); $pgDone = db()->query('SELECT copied_at, copied_from FROM _pg_copy_done LIMIT 1')->fetch(); ?>
+    <div>Database: <b>Postgres</b> <span class="pill sm ok">Railway Postgres · permanent</span> <code><?= h($pgc['host'] . '/' . $pgc['db']) ?></code><?= $pgDone ? ' · data moved in from <code>' . h(basename((string)$pgDone['copied_from'])) . '</code> on ' . h(fmt_date($pgDone['copied_at'])) . ' (that file is kept as a backup)' : '' ?></div>
+    <?php elseif (turso_enabled()): ?>
     <div>Database: <b>Turso online database</b> <span class="pill sm ok">Permanent · shared by every server copy</span> <code><?= h(parse_url(turso_base_url(), PHP_URL_HOST) ?: '') ?></code></div>
     <?php else: ?>
     <div>Database: <code><?= h($vol['active_db_path']) ?></code> · Backups: <code><?= h($vol['backup_dir']) ?></code><?= getenv('VERCEL') ? ' <span class="pill sm warn">Temporary on Vercel: set TURSO_DATABASE_URL</span>' : '' ?></div>

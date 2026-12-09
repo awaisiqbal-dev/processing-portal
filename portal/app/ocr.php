@@ -16,7 +16,10 @@ declare(strict_types=1);
  *        Scans, photos, image-only PDFs     -> sent to the OCR services in Admin → OCR, in priority order.
  *        When a key's limit is full (HTTP 429 / quota message) it is paused and the next key is tried.
  *   3. The text is saved as Markdown (.md) and Word (.docx) in the private OCR folder (/data/ocr on Railway)
- *      and in the database; the document then shows "OCR verified".
+ *      and in the database; the document then shows its Details / Text / Word / Markdown buttons.
+ *   4. Its labelled details (Name, Father Name, Passport No, CNIC …) are taken out in document order, with automatic
+ *      checks, and put at the top of the .md / .docx as a table (app/ocr_fields.php). Staff compare them with the
+ *      original side by side and mark the document "Checked".
  */
 
 require_once __DIR__ . '/stages.php';
@@ -48,6 +51,49 @@ function ocr_enabled(): bool { return (string)setting('ocr_enabled', '1') === '1
 function ocr_batch_size(): int { return max(1, min(100, (int)setting('ocr_batch_size', '15'))); }
 /** Old (already saved) students whose documents are read per day. */
 function ocr_students_per_day(): int { return max(0, min(500, (int)setting('ocr_students_per_day', '10'))); }
+/** "Read everything": every waiting document is read as fast as the OCR keys allow, without the per-day limit (Admin → OCR). */
+function ocr_read_all(): bool { return (string)setting('ocr_read_all', '1') === '1'; }
+
+/** The hidden developer account: only it sees why a document is not read (error texts). */
+function ocr_is_developer(?array $u = null): bool {
+    $u ??= function_exists('current_user') ? current_user() : null;
+    if (!$u) return false;
+    try { return (int)q('SELECT COALESCE(hidden, 0) FROM users WHERE id = ? AND COALESCE(read_only, 0) = 0', [(int)$u['id']])->fetchColumn() === 1; }
+    catch (Throwable) { return false; }
+}
+
+/**
+ * Why documents are not read yet, grouped (developer only): [['reason' => ..., 'fix' => ..., 'count' => n, 'students' => [names]], ...].
+ */
+function ocr_reasons(): array {
+    $out = [];
+    $add = function (string $reason, string $fix, array $r) use (&$out) {
+        $k = $reason;
+        $out[$k] ??= ['reason' => $reason, 'fix' => $fix, 'count' => 0, 'students' => []];
+        $out[$k]['count']++;
+        if (count($out[$k]['students']) < 6 && !in_array($r['name'], $out[$k]['students'], true)) $out[$k]['students'][] = $r['name'];
+    };
+    if (!ocr_enabled()) $out['off'] = ['reason' => 'Automatic OCR is switched off', 'fix' => 'Team → System → OCR → switch it on.', 'count' => 0, 'students' => []];
+    $today = ocr_today_students();
+    foreach (q("SELECT o.status, o.error, o.attempts, o.is_backfill, o.student_id, o.next_try_at, s.name FROM document_ocr o JOIN students s ON s.id = o.student_id
+                WHERE o.status != 'done' ORDER BY s.name") as $r) {
+        $e = trim((string)$r['error']);
+        if ($r['status'] === 'pending') {
+            if (str_starts_with($e, 'Needs OCR')) $add('Scanned file or photo — needs an OCR key', 'Add an OCR key (e.g. Gemini) in Team → System → OCR.', $r);
+            elseif (str_starts_with($e, 'All OCR keys are at their limit')) $add('All OCR keys reached their limit', 'Waits and retries by itself; add another key in Team → System → OCR to go faster.', $r);
+            elseif ($e !== '') $add('Tried ' . (int)$r['attempts'] . '×, will try again: ' . mb_substr($e, 0, 140), 'Retries by itself (' . OCR_MAX_ATTEMPTS . ' tries).', $r);
+            elseif ((int)$r['is_backfill'] === 1 && !ocr_read_all() && !in_array((int)$r['student_id'], $today, true))
+                $add('Old document waiting its turn (' . ocr_students_per_day() . ' students a day)', 'Admin → OCR → "Read everything" reads them all without the daily limit.', $r);
+            else $add('In the queue — will be read in the next few minutes', 'Nothing to do.', $r);
+        } elseif ($r['status'] === 'failed') {
+            $add('Could not be read: ' . mb_substr($e !== '' ? $e : 'unknown error', 0, 160), 'Admin → OCR → "Try failed ones again" after fixing the cause.', $r);
+        } else {
+            $add('Not readable: ' . mb_substr($e !== '' ? $e : 'unknown', 0, 160), str_contains($e, 'Google Drive') ? 'Share the Drive file as "anyone with the link".' : 'Upload the document again as PDF or photo.', $r);
+        }
+    }
+    usort($out, fn($a, $b) => $b['count'] <=> $a['count']);
+    return array_values($out);
+}
 
 /** When OCR started: documents saved before this moment are "old" (backfill). */
 function ocr_started_at(): string {
@@ -145,7 +191,9 @@ function ocr_stats(): array {
 function ocr_rows_for_student(int $studentId): array {
     $out = [];
     try {
-        foreach (q('SELECT id, doc_kind, doc_ref, status, method, provider_name, pages, chars, error, updated_at FROM document_ocr WHERE student_id = ?', [$studentId]) as $r) {
+        $extra = '';
+        try { require_once __DIR__ . '/ocr_fields.php'; if (ocr_fields_ready()) $extra = ', checked_at'; } catch (Throwable) {}
+        foreach (q('SELECT id, doc_kind, doc_ref, status, method, provider_name, pages, chars, error, updated_at' . $extra . ' FROM document_ocr WHERE student_id = ?', [$studentId]) as $r) {
             $out[$r['doc_kind'] . ':' . $r['doc_ref']] = $r;
         }
     } catch (Throwable) {}
@@ -159,16 +207,19 @@ function ocr_badge_html(?array $row, int $studentId): string {
     switch ($row['status']) {
         case 'done':
             $how = $row['method'] === 'text' ? 'text read directly from the file' : 'read by ' . ($row['provider_name'] ?: 'OCR');
-            return '<span class="pill sm ok" title="' . h('OCR verified: ' . $how . ' · ' . (int)$row['chars'] . ' characters') . '">✓ OCR verified</span>'
+            $viewer = current_user();
+            $checkPage = ($viewer && is_admin_role($viewer['role']) ? 'admin' : 'officer') . '/ocr_student.php?id=' . $studentId . (isset($row['id']) ? '#ocr' . (int)$row['id'] : '');
+            return (!empty($row['checked_at']) ? '<span class="pill sm ok" title="Details compared with the original by staff">✓ Checked</span> ' : '')
+                . '<a class="btn sm ghost" href="' . h(url($checkPage)) . '" title="' . h('Details next to the original, to check them · ' . $how) . '">Details</a>'
                 . ' <a class="btn sm ghost" href="' . h(url($base . '&fmt=view')) . '" target="_blank">Text</a>'
                 . ' <a class="btn sm ghost" href="' . h(url($base . '&fmt=md')) . '" title="Markdown">.md</a>'
                 . ' <a class="btn sm ghost" href="' . h(url($base . '&fmt=docx')) . '" title="Word">.docx</a>';
-        case 'failed':
-            return '<span class="pill sm bad" title="' . h((string)$row['error']) . '">OCR failed</span>';
+        case 'failed':   // the reason is shown to the developer only
+            return '<span class="pill sm bad"' . (ocr_is_developer() ? ' title="' . h((string)$row['error']) . '"' : '') . '>OCR failed</span>';
         case 'skipped':
-            return '<span class="pill sm" title="' . h((string)$row['error']) . '">No OCR</span>';
+            return '<span class="pill sm"' . (ocr_is_developer() ? ' title="' . h((string)$row['error']) . '"' : '') . '>No OCR</span>';
         default:
-            return '<span class="pill sm warn" title="Waiting in the OCR queue">OCR pending</span>';
+            return '';   // still in the queue: nothing to show
     }
 }
 
@@ -397,6 +448,10 @@ function ocr_mime_of(string $bytes, string $name): string {
 function ocr_process_batch(int $limit = 0): array {
     $limit = $limit > 0 ? $limit : ocr_batch_size();
     $now = now();
+    // an OCR key is usable (again): scans that were waiting for one are read now, not an hour later
+    if (ocr_provider_rows(true)) {
+        q("UPDATE document_ocr SET next_try_at = NULL, error = NULL WHERE status = 'pending' AND (error LIKE 'Needs OCR%' OR error LIKE 'All OCR keys are at their limit%')");
+    }
     $res = ['done' => 0, 'failed' => 0, 'skipped' => 0, 'waiting' => 0, 'messages' => []];
     // 1. new / replaced documents first
     $rows = q("SELECT * FROM document_ocr WHERE status = 'pending' AND is_backfill = 0 AND (next_try_at IS NULL OR next_try_at <= ?) ORDER BY id LIMIT " . (int)$limit, [$now])->fetchAll();
@@ -413,7 +468,8 @@ function ocr_process_batch(int $limit = 0): array {
             return $got;
         };
         $rows = array_merge($rows, $pick($today));
-        while ($room > 0 && count($today) < ocr_students_per_day()) {
+        $perDay = ocr_read_all() ? PHP_INT_MAX : ocr_students_per_day();   // "Read everything": no daily limit
+        while ($room > 0 && count($today) < $perDay) {
             $notIn = $today ? ' AND student_id NOT IN (' . implode(',', array_map('intval', $today)) . ')' : '';
             $next = q("SELECT student_id FROM document_ocr WHERE status = 'pending' AND is_backfill = 1 AND (next_try_at IS NULL OR next_try_at <= ?)$notIn
                        ORDER BY student_id LIMIT 1", [$now])->fetchColumn();
@@ -471,6 +527,7 @@ function ocr_process_one(array $row): string {
 
     $tmp = tempnam(sys_get_temp_dir(), 'ocr');
     file_put_contents($tmp, $bytes);
+    if ($isImage || $isPdf) { try { ocr_make_preview($id, $sid, $tmp, $mime); } catch (Throwable) {} }   // page pictures, shown next to the OCR data
     try {
         // 2. free: text already inside the file
         if ($isPdf || $isDocx) {
@@ -544,24 +601,48 @@ function ocr_pause_key(array $p, string $why): void {
 function ocr_save(array $row, array $student, string $label, string $text, string $method, ?array $p, int $pages): string {
     $sid = (int)$row['student_id'];
     if ($text === '' || preg_match('/^\(?no text found\)?$/i', $text)) $text = '(no text found)';
-    $dir = ocr_storage_dir() . '/' . $sid;
-    if (!is_dir($dir)) @mkdir($dir, 0775, true);
-    $base = $row['doc_kind'] . '_' . (int)$row['doc_ref'];
-    $md = "# " . $label . "\n\n"
-        . "Student: " . $student['name'] . " (#$sid)  \n"
-        . "Read on: " . date('Y-m-d H:i') . " · " . ($method === 'text' ? 'text taken directly from the file' : 'OCR by ' . (OCR_PROVIDERS[$p['provider']]['name'] ?? 'OCR')) . "\n\n---\n\n"
-        . $text . "\n";
-    file_put_contents("$dir/$base.md", $md);
-    $docx = ocr_python(['makedocx', "$dir/$base.md", "$dir/$base.docx", $label . ' — ' . $student['name']]);
-    $docxPath = empty($docx['error']) && is_file("$dir/$base.docx") ? "$dir/$base.docx" : null;
     ocr_mark((int)$row['id'], 'done', [
         'method' => $method, 'provider_id' => $p ? (int)$p['id'] : null,
         'provider_name' => $p ? (OCR_PROVIDERS[$p['provider']]['name'] ?? $p['provider']) . ($p['label'] !== '' ? ' · ' . $p['label'] : '') : null,
-        'pages' => $pages, 'chars' => mb_strlen($text), 'text' => $text, 'md_path' => "$dir/$base.md", 'docx_path' => $docxPath,
+        'pages' => $pages, 'chars' => mb_strlen($text), 'text' => $text,
         'error' => null, 'next_try_at' => null,
     ]);
+    ocr_write_doc_files((int)$row['id']);
+    // the labelled details (Name, Father Name, Passport No, CNIC …) + checks; rewrites the .md / .docx with a details table
+    try { require_once __DIR__ . '/ocr_fields.php'; if (ocr_fields_ready()) ocr_extract_fields((int)$row['id']); } catch (Throwable) {}
     try { ocr_write_combined($sid); } catch (Throwable) {}      // keep the student's "all documents" file up to date
     return 'done';
+}
+
+/** (Re)writes one document's .md and .docx: title, details table + checks, then the full text. */
+function ocr_write_doc_files(int $ocrId): void {
+    $row = q('SELECT * FROM document_ocr WHERE id = ?', [$ocrId])->fetch();
+    if (!$row || $row['status'] !== 'done') return;
+    $sid = (int)$row['student_id'];
+    $student = q('SELECT id, name FROM students WHERE id = ?', [$sid])->fetch();
+    if (!$student) return;
+    $title = $row['doc_kind'] === 'custom' ? (string)(q('SELECT title FROM custom_documents WHERE id = ?', [(int)$row['doc_ref']])->fetchColumn() ?: '') : null;
+    $label = ocr_doc_label((string)$row['doc_kind'], (int)$row['doc_ref'], $title);
+    $dir = ocr_storage_dir() . '/' . $sid;
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    $base = $row['doc_kind'] . '_' . (int)$row['doc_ref'];
+    $details = '';
+    try { require_once __DIR__ . '/ocr_fields.php'; if (ocr_fields_ready()) $details = ocr_fields_markdown($row); } catch (Throwable) {}
+    $md = "# " . $label . "\n\n"
+        . "Student: " . $student['name'] . " (#$sid)  \n"
+        . "Read on: " . substr((string)$row['updated_at'], 0, 16) . " · " . ($row['method'] === 'text' ? 'text taken directly from the file' : 'OCR by ' . ($row['provider_name'] ?: 'OCR')) . "\n\n---\n\n"
+        . $details
+        . ($details !== '' ? "## Full text\n\n" : '')
+        . trim((string)$row['text']) . "\n";
+    file_put_contents("$dir/$base.md", $md);
+    // Word file: the document's page pictures first, then the details and the text (the .md stays text only)
+    $pics = ocr_preview_md($ocrId, $sid, $label);
+    $src = "$dir/$base.md";
+    if ($pics !== '') { $src = "$dir/$base.word.md"; file_put_contents($src, "## The document\n\n" . $pics . "---\n\n" . $md); }
+    $docx = ocr_python(['makedocx', $src, "$dir/$base.docx", $label . ' — ' . $student['name']]);
+    if ($src !== "$dir/$base.md") @unlink($src);
+    $docxPath = empty($docx['error']) && is_file("$dir/$base.docx") ? "$dir/$base.docx" : null;
+    q('UPDATE document_ocr SET md_path = ?, docx_path = ? WHERE id = ?', ["$dir/$base.md", $docxPath, $ocrId]);
 }
 
 // ---------------------------------------------------------------- per-student view, combined file, export
@@ -578,7 +659,7 @@ function ocr_student_docs(int $studentId): array {
 }
 
 /** One Markdown text with every document of the student, in order, with a short header. */
-function ocr_combined_markdown(int $studentId): string {
+function ocr_combined_markdown(int $studentId, bool $withPictures = false): string {
     $s = q('SELECT * FROM students WHERE id = ?', [$studentId])->fetch();
     if (!$s) return '';
     $docs = ocr_student_docs($studentId);
@@ -591,7 +672,7 @@ function ocr_combined_markdown(int $studentId): string {
          . "| Intake | " . ($s['intake'] ?? '') . " |\n"
          . "| Documents read | $done of " . count($docs) . " |\n"
          . "| Made on | " . date('Y-m-d H:i') . " |\n\n";
-    $out .= "## Contents\n\n";
+    $out .= "## Contents\n\n";   // the Word file also shows each document's pictures (see ocr_write_combined)
     foreach ($docs as $d) {
         $st = ['done' => 'read', 'pending' => 'waiting', 'failed' => 'could not be read', 'skipped' => 'not readable'][$d['status']] ?? $d['status'];
         $out .= "- " . $d['number'] . " " . $d['label'] . " — " . $st . "\n";
@@ -599,10 +680,13 @@ function ocr_combined_markdown(int $studentId): string {
     foreach ($docs as $d) {
         $out .= "\n---\n\n## " . $d['number'] . " " . $d['label'] . "\n\n";
         if ($d['status'] === 'done') {
+            $det = function_exists('ocr_fields_markdown') ? ocr_fields_markdown($d, false) : '';
             $out .= "_" . ($d['method'] === 'text' ? 'Text taken directly from the file' : 'Read by ' . $d['provider_name']) . " · " . substr((string)$d['updated_at'], 0, 16) . "_\n\n"
+                  . ($withPictures ? ocr_preview_md((int)$d['id'], $studentId, $d['label']) : '')
+                  . ($det !== '' ? $det . "### Full text\n\n" : '')
                   . trim((string)$d['text']) . "\n";
         } else {
-            $out .= "_Not read yet" . (!empty($d['error']) ? ': ' . $d['error'] : '') . "_\n";
+            $out .= "_Not read yet_\n";   // reasons are for the developer only (Admin → OCR)
         }
     }
     return $out;
@@ -610,12 +694,16 @@ function ocr_combined_markdown(int $studentId): string {
 
 /** Writes <ocr folder>/<student>/_all_documents.md and .docx. Returns [mdPath, docxPath|null]. */
 function ocr_write_combined(int $studentId): array {
+    try { require_once __DIR__ . '/ocr_fields.php'; } catch (Throwable) {}
     $md = ocr_combined_markdown($studentId);
     $dir = ocr_storage_dir() . '/' . $studentId;
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
     file_put_contents("$dir/_all_documents.md", $md);
     $name = (string)q('SELECT name FROM students WHERE id = ?', [$studentId])->fetchColumn();
-    $r = ocr_python(['makedocx', "$dir/_all_documents.md", "$dir/_all_documents.docx", $name . ' — all documents (OCR)']);
+    // Word file: every document's pictures next to its data (pictures cannot travel inside the .md)
+    file_put_contents("$dir/_all_documents.word.md", ocr_combined_markdown($studentId, true));
+    $r = ocr_python(['makedocx', "$dir/_all_documents.word.md", "$dir/_all_documents.docx", $name . ' — all documents (OCR)']);
+    @unlink("$dir/_all_documents.word.md");
     return ["$dir/_all_documents.md", empty($r['error']) && is_file("$dir/_all_documents.docx") ? "$dir/_all_documents.docx" : null];
 }
 
@@ -650,7 +738,7 @@ function ocr_build_zip(?array $studentIds, bool $withOriginals): string {
         $wait = count(array_filter($docs, fn($d) => $d['status'] === 'pending'));
         $fail = count(array_filter($docs, fn($d) => $d['status'] === 'failed'));
         $folder = $root . '/' . ocr_safe_name((string)($s['country'] ?: 'No country'), 40) . '/' . ocr_safe_name((string)$s['name'], 50) . ' #' . $sid;
-        $state = !$docs ? 'No documents' : ($fail ? 'Needs attention' : ($wait === 0 && $read > 0 ? 'OCR verified' : ($read ? 'In progress' : 'Remaining')));
+        $state = !$docs ? 'No documents' : ($fail ? 'Some could not be read' : ($wait === 0 && $read > 0 ? 'All read' : ($read ? 'Some read' : 'Not read yet')));
         fputcsv($csv, [$sid, $s['name'], $s['country'], count($docs), $read, $wait, $fail, $state, substr($folder, strlen($root) + 1)]);
         [$allMd, $allDocx] = ocr_write_combined($sid);
         $zip->addFile($allMd, "$folder/00 ALL DOCUMENTS.md");
@@ -660,6 +748,8 @@ function ocr_build_zip(?array $studentIds, bool $withOriginals): string {
             if ($d['status'] === 'done') {
                 if (!empty($d['md_path']) && is_file($d['md_path'])) $zip->addFile($d['md_path'], "$folder/ocr_text/$nm.md");
                 if (!empty($d['docx_path']) && is_file($d['docx_path'])) $zip->addFile($d['docx_path'], "$folder/ocr_text/$nm.docx");
+                $pics = ocr_preview_paths((int)$d['id'], $sid);
+                foreach ($pics as $i => $p) $zip->addFile($p, "$folder/pictures/$nm" . (count($pics) > 1 ? ' - page ' . ($i + 1) : '') . '.jpg');
             }
             if ($withOriginals && ($local = ocr_local_file((string)$d['source_path']))) {
                 $ext = strtolower(pathinfo($local, PATHINFO_EXTENSION)) ?: 'bin';
@@ -669,7 +759,143 @@ function ocr_build_zip(?array $studentIds, bool $withOriginals): string {
     }
     rewind($csv);
     $zip->addFromString("$root/index.csv", "\xEF\xBB\xBF" . stream_get_contents($csv));
-    $zip->addFromString("$root/README.txt", "OCR export of " . date('Y-m-d H:i') . "\r\n\r\nindex.csv lists every student.\r\nEach student folder has '00 ALL DOCUMENTS' (Word and Markdown) with the text of all documents in order,\r\nocr_text/ with one file per document" . ($withOriginals ? ", and original/ with the uploaded files" : '') . ".\r\nDocuments kept on Google Drive are not copied; open them from the portal.\r\n");
+    $zip->addFromString("$root/README.txt", "OCR export of " . date('Y-m-d H:i') . "\r\n\r\nindex.csv lists every student.\r\nEach student folder has '00 ALL DOCUMENTS' (Word and Markdown) with the text of all documents in order,\r\nocr_text/ with one file per document, pictures/ with the pages of each document" . ($withOriginals ? ", and original/ with the uploaded files" : '') . ".\r\nDocuments kept on Google Drive are not copied; open them from the portal.\r\n");
     $zip->close();
     return $tmp;
+}
+
+// ---------------------------------------------------------------- Excel / one Markdown for many students
+
+/** Students (ids) that have at least one OCR document, in country / name order; $view: all | verified | progress | read. */
+function ocr_export_student_ids(string $view = 'read'): array {
+    $agg = "SELECT student_id, COUNT(*) n, SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) done, SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) pending,
+                   SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) failed FROM document_ocr GROUP BY student_id";
+    $cond = match ($view) {
+        'verified' => 'a.failed = 0 AND a.pending = 0 AND a.done > 0',
+        'progress' => 'a.done > 0 AND (a.pending > 0 OR a.failed > 0)',
+        'all'      => '1 = 1',
+        default    => 'a.done > 0',
+    };
+    return array_map('intval', q("SELECT a.student_id FROM ($agg) a JOIN students s ON s.id = a.student_id WHERE $cond ORDER BY s.country, s.name")->fetchAll(PDO::FETCH_COLUMN));
+}
+
+/**
+ * Excel sheets (for xlsx_styled_build) with the OCR data of the students:
+ *   Details    one row per detail (Name, Father Name, Passport No …) of every read document
+ *   Documents  one row per document: read or not, how, pages, characters (and why not, for the developer)
+ *   Full text  the text of every read document
+ */
+function ocr_excel_sheets(array $studentIds, bool $withReasons = false): array {
+    require_once __DIR__ . '/ocr_fields.php';
+    $fieldsReady = function_exists('ocr_fields_ready') && ocr_fields_ready();
+    $names = q("SELECT id, name FROM users")->fetchAll(PDO::FETCH_KEY_PAIR);
+    $det = []; $docsRows = []; $text = [];
+    $stLabel = ['done' => 'Read', 'pending' => 'Waiting', 'failed' => 'Could not be read', 'skipped' => 'Not readable'];
+    foreach ($studentIds as $sid) {
+        $s = q('SELECT id, name, country FROM students WHERE id = ?', [$sid])->fetch();
+        if (!$s) continue;
+        foreach (ocr_student_docs((int)$sid) as $d) {
+            $doc = $d['number'] . ' ' . $d['label'];
+            $how = $d['status'] === 'done' ? ($d['method'] === 'text' ? 'Text in the file' : 'OCR · ' . $d['provider_name']) : '';
+            $row = [(int)$sid, $s['name'], (string)$s['country'], $doc, $stLabel[$d['status']] ?? $d['status'], $how,
+                    $d['status'] === 'done' ? (int)$d['pages'] : '', $d['status'] === 'done' ? (int)$d['chars'] : '',
+                    $d['status'] === 'done' ? substr((string)$d['updated_at'], 0, 16) : '',
+                    $fieldsReady && !empty($d['checked_at']) ? 'Yes — ' . ($names[(int)$d['checked_by']] ?? '') . ' · ' . substr((string)$d['checked_at'], 0, 10) : ''];
+            if ($withReasons) $row[] = $d['status'] === 'done' ? '' : (string)$d['error'];
+            $docsRows[] = $row;
+            if ($d['status'] !== 'done') continue;
+            if ($fieldsReady) {
+                $fields = json_decode((string)($d['fields'] ?? ''), true) ?: [];
+                foreach ($fields as $f) {
+                    $det[] = [(int)$sid, $s['name'], (string)$s['country'], $doc, (string)($d['doc_type'] ?? ''), (string)($f['label'] ?? ''), (string)($f['value'] ?? ''),
+                              !empty($f['edited']) ? 'Corrected by staff' : ''];
+                }
+            }
+            $text[] = [(int)$sid, $s['name'], $doc, trim((string)$d['text'])];
+        }
+    }
+    $sub = date('j M Y H:i') . ' · ' . count($studentIds) . ' student' . (count($studentIds) === 1 ? '' : 's');
+    $docHead = ['Student #', 'Student', 'Country', 'Document', 'OCR', 'Read by', 'Pages', 'Characters', 'Read on', 'Checked against the original'];
+    if ($withReasons) $docHead[] = 'Why not read (developer)';
+    return [
+        ['name' => 'Details', 'title' => 'OCR details — every document', 'subtitle' => $sub, 'freeze_cols' => 2, 'filter' => true, 'wrap' => [6],
+         'headers' => ['Student #', 'Student', 'Country', 'Document', 'Type', 'Field', 'Value', 'Note'], 'rows' => $det],
+        ['name' => 'Documents', 'title' => 'OCR — documents', 'subtitle' => $sub, 'freeze_cols' => 2, 'filter' => true, 'wrap' => $withReasons ? [10] : [],
+         'headers' => $docHead, 'rows' => $docsRows],
+        ['name' => 'Full text', 'title' => 'OCR — full text of every read document', 'subtitle' => $sub, 'freeze_cols' => 2, 'filter' => true, 'wrap' => [3],
+         'headers' => ['Student #', 'Student', 'Document', 'Text'], 'rows' => $text],
+    ];
+}
+
+/** Sends one Markdown file with every student's documents (each student as in "00 ALL DOCUMENTS"). */
+function ocr_stream_all_markdown(array $studentIds, string $title): void {
+    require_once __DIR__ . '/ocr_fields.php';
+    echo '# ' . $title . "\n\n_" . date('Y-m-d H:i') . ' · ' . count($studentIds) . " students_\n\n## Students\n\n";
+    $list = [];
+    foreach ($studentIds as $sid) { $s = q('SELECT name, country FROM students WHERE id = ?', [$sid])->fetch(); if ($s) $list[$sid] = $s; }
+    foreach ($list as $sid => $s) echo '- ' . $s['name'] . ' (#' . $sid . ', ' . ($s['country'] ?: '—') . ")\n";
+    foreach ($list as $sid => $s) {
+        echo "\n\n<!-- ================================================================ -->\n\n";
+        // one level down so every student is a section of this file
+        echo preg_replace('/^(#{1,5}) /m', '#$1 ', ocr_combined_markdown((int)$sid));
+        flush();
+    }
+}
+
+// ---------------------------------------------------------------- page pictures (the document shown next to its OCR data)
+
+/** Folder with a student's page pictures. */
+function ocr_preview_dir(int $studentId): string { return ocr_storage_dir() . '/' . $studentId . '/preview'; }
+
+/** Page pictures of one OCR document, in page order (file paths). */
+function ocr_preview_paths(int $ocrId, int $studentId): array {
+    $files = glob(ocr_preview_dir($studentId) . '/' . $ocrId . '-p*.jpg') ?: [];
+    $num = fn($f) => (int)preg_replace('/^.*-p(\d+)\.jpg$/', '$1', $f);
+    usort($files, fn($a, $b) => $num($a) <=> $num($b));
+    return $files;
+}
+
+/** Makes the page pictures of a document (photo: resized copy; PDF: first 6 pages). Returns how many. */
+function ocr_make_preview(int $ocrId, int $studentId, string $file, string $mime): int {
+    $dir = ocr_preview_dir($studentId);
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    foreach (ocr_preview_paths($ocrId, $studentId) as $old) @unlink($old);
+    @unlink("$dir/$ocrId-none");
+    $r = ocr_python(['preview', $file, "$dir/$ocrId", $mime]);
+    $n = count(ocr_preview_paths($ocrId, $studentId));
+    if (!$n) @file_put_contents("$dir/$ocrId-none", (string)($r['error'] ?? 'no pages'));   // not tried again every run
+    return $n;
+}
+
+/** Markdown picture lines (only used to build Word files on the server). */
+function ocr_preview_md(int $ocrId, int $studentId, string $label): string {
+    $pics = ocr_preview_paths($ocrId, $studentId);
+    $out = '';
+    foreach ($pics as $i => $p) $out .= '![' . $label . (count($pics) > 1 ? ' — page ' . ($i + 1) : '') . '](' . $p . ")\n\n";
+    return $out;
+}
+
+/** Documents read before page pictures existed: make their pictures, a few per run (the file is downloaded again). */
+function ocr_preview_backfill(int $limit = 20): int {
+    $n = 0;
+    foreach (q("SELECT * FROM document_ocr WHERE status = 'done' ORDER BY id")->fetchAll() as $row) {
+        if ($n >= $limit) break;
+        $id = (int)$row['id']; $sid = (int)$row['student_id'];
+        $dir = ocr_preview_dir($sid);
+        if (ocr_preview_paths($id, $sid) || is_file("$dir/$id-none")) continue;
+        $n++;
+        $path = (string)$row['source_path']; $bytes = null; $name = basename($path);
+        if (str_starts_with($path, 'gdrive:')) { $got = ocr_fetch_drive(substr($path, 7)); if ($got) { [$bytes, $nm] = $got; if ($nm !== '') $name = $nm; } }
+        elseif ($local = ocr_local_file($path)) $bytes = (string)file_get_contents($local);
+        if (!is_dir($dir)) @mkdir($dir, 0775, true);
+        if ($bytes === null) { @file_put_contents("$dir/$id-none", 'file not reachable'); continue; }
+        $mime = ocr_mime_of($bytes, $name);
+        if ($mime !== 'application/pdf' && !str_starts_with($mime, 'image/')) { @file_put_contents("$dir/$id-none", $mime); continue; }
+        $tmp = tempnam(sys_get_temp_dir(), 'ocrp');
+        file_put_contents($tmp, $bytes);
+        try { if (ocr_make_preview($id, $sid, $tmp, $mime)) { ocr_write_doc_files($id); @unlink(ocr_storage_dir() . "/$sid/_all_documents.docx"); } }
+        catch (Throwable) {}
+        finally { @unlink($tmp); }
+    }
+    return $n;
 }

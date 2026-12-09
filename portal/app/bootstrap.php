@@ -89,6 +89,7 @@ if ($https && !headers_sent()) {
 }
 
 require_once APP . '/turso.php';
+require_once APP . '/pgsql.php';
 
 // Unexpected errors: write the reason to the server log and show a readable page instead of a blank "HTTP ERROR 500".
 if (PHP_SAPI !== 'cli') set_exception_handler(function (Throwable $e): void {

@@ -208,7 +208,7 @@ foreach ($list as $r) {
 }
 uksort($groups, fn($a, $b) => [$a === 'No officer assigned', -count($groups[$a])] <=> [$b === 'No officer assigned', -count($groups[$b])]);
 $backUrl = ltrim(substr(pending_url($base), strlen(url(''))), '/');
-$uniList = $cat === 'shortlisting' ? array_column(q("SELECT DISTINCT university FROM student_applications WHERE TRIM(COALESCE(university,'')) != '' ORDER BY university COLLATE NOCASE LIMIT 400")->fetchAll(), 'university') : [];
+$uniList = $cat === 'shortlisting' ? array_column(q("SELECT university FROM student_applications WHERE TRIM(COALESCE(university,'')) != '' GROUP BY university ORDER BY university COLLATE NOCASE LIMIT 400")->fetchAll(), 'university') : [];
 $MAX_ROWS = 250; $shown = 0;
 $qa = function (string $act, int $sid, string $inner, bool $multipart = false) use ($backUrl): string {
     return '<form method="post" class="qa-form"' . ($multipart ? ' enctype="multipart/form-data"' : '') . '>' . csrf_field()
@@ -255,7 +255,7 @@ $qa = function (string $act, int $sid, string $inner, bool $multipart = false) u
       <?php foreach ($list as $r): if (++$shown > $MAX_ROWS) break; $pi = $r['_p']; $cn = trim((string)$r['country']); ?>
         <tr>
           <td><a href="<?= h(url($base . '/student.php?id=' . (int)$r['id'])) ?>"><b><?= h($r['name']) ?></b></a><div class="small muted"><?= $flagMap[$cn] ?? '' ?> <?= h($cn ?: '—') ?><?= $r['program_level'] ? ' · ' . h($r['program_level']) : '' ?></div></td>
-          <td class="small"><span class="tag-fe">FE</span> <?= h($officerName($r, 'fe') ?: '—') ?><br><span class="tag-be">BE</span> <?= h($officerName($r, 'be') ?: '—') ?></td>
+          <td class="small"><?= officer_tags_html($cn, $officerName($r, 'fe'), $officerName($r, 'be'), 'br') ?></td>
           <td><div class="chip-row">
             <?php foreach ($pi['task_keys'] as $k): ?>
               <a class="pill sm <?= $k === 'docs' || $k === 'remarks' ? 'bad' : 'warn' ?>" href="<?= h(pending_url($base, ['cat' => $k, 'sid' => (int)$r['id'], 'country' => null, 'officer' => null, 'q' => null]) . '#list') ?>" title="<?= h($catHelp[$k]) ?>"><?= h($k === 'docs' ? 'Documents (' . $pi['docs_count'] . ')' : PENDING_TASKS[$k]) ?></a>
@@ -277,7 +277,7 @@ $qa = function (string $act, int $sid, string $inner, bool $multipart = false) u
         <div class="pend-row" id="s<?= $sid ?>">
           <div class="pr-who">
             <a href="<?= h(url($base . '/student.php?id=' . $sid)) ?>"><b><?= h($r['name']) ?></b></a>
-            <div class="small muted"><?= $flagMap[$cn] ?? '' ?> <?= h($cn ?: '—') ?><?= $r['program_level'] ? ' · ' . h($r['program_level']) : '' ?> · <span class="tag-fe">FE</span> <?= h($officerName($r, 'fe') ?: '—') ?> · <span class="tag-be">BE</span> <?= h($officerName($r, 'be') ?: '—') ?></div>
+            <div class="small muted"><?= $flagMap[$cn] ?? '' ?> <?= h($cn ?: '—') ?><?= $r['program_level'] ? ' · ' . h($r['program_level']) : '' ?> · <?= officer_tags_html($cn, $officerName($r, 'fe'), $officerName($r, 'be')) ?></div>
           </div>
           <div class="pr-what">
           <?php if (!$canFix): ?>

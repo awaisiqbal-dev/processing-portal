@@ -8,6 +8,7 @@ RUN apk add --no-cache \
     py3-pip \
     py3-pillow \
     py3-reportlab \
+    poppler-utils \
     && pip3 install --no-cache-dir --break-system-packages pypdf \
     && rm -rf /var/cache/apk/*
 
@@ -16,6 +17,12 @@ RUN apk add --no-cache libzip \
     && apk add --no-cache --virtual .zip-build-deps $PHPIZE_DEPS libzip-dev \
     && docker-php-ext-install zip \
     && apk del .zip-build-deps
+
+# PHP Postgres driver: the portal keeps its data in Railway's Postgres when DATABASE_URL is set (app/pgsql.php)
+RUN apk add --no-cache libpq \
+    && apk add --no-cache --virtual .pg-build-deps $PHPIZE_DEPS postgresql-dev \
+    && docker-php-ext-install pdo_pgsql \
+    && apk del .pg-build-deps
 
 WORKDIR /app
 

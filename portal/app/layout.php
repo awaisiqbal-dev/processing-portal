@@ -11,6 +11,7 @@ function nav_items(string $role): array {
             'admin/programs.php'          => 'University Programs',
             'admin/officers.php'          => 'Processing Officers',
             'admin/reports.php'           => 'Reports',
+            'admin/work_report.php'       => 'Daily Work Report',
             'admin/pending_report.php'    => 'Officer Pending Reports',
             'admin/disabled_refunds.php'  => 'Disabled & Refunds',
             'admin/consent_templates.php' => 'Consent Templates',
@@ -29,6 +30,7 @@ function nav_items(string $role): array {
             'admin/programs.php'          => 'University Programs',
             'admin/officers.php'          => 'Processing Officers',
             'admin/reports.php'           => 'Reports',
+            'admin/work_report.php'       => 'Daily Work Report',
             'admin/pending_report.php'    => 'Officer Pending Reports',
             'admin/disabled_refunds.php'  => 'Disabled & Refunds',
             'admin/consent_templates.php' => 'Consent Templates',
@@ -76,6 +78,8 @@ function nav_items_for(array $u): array {
     if (($u['role'] ?? '') !== 'student') {
         require_once APP . '/reader.php';
         if (reader_has_access($u)) $items[(is_admin_role((string)$u['role']) ? 'admin' : 'officer') . '/reader.php'] = 'Admissions Reader';
+        // Match Maker: every staff member, for the students they see (app/pages/matchmaker.php)
+        if (is_staff_role($u['role'] ?? null)) $items[(is_admin_role((string)$u['role']) ? 'admin' : 'officer') . '/matchmaker.php'] = 'Match Maker';
     }
     if (function_exists('user_can') && !in_array($u['role'], ['super_admin', 'admin', 'pms_lead', 'student'], true) && user_can($u, 'reports.officers_view')) {
         $items['officer/pending_report.php'] = 'Officer Pending Reports';
@@ -105,6 +109,7 @@ function nav_icon(string $href): string {
         'countries'         => '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/>',
         'ocr'               => '<path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M8 9h8M8 12h8M8 15h5"/>',
         'backup'            => '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/><path d="M3 15v4a2 2 0 0 0 2 2"/><path d="M21 15v4a2 2 0 0 1-2 2"/>',
+        'matchmaker'        => '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3"/>',
         'reader'            => '<path d="M2 5.5A1.5 1.5 0 0 1 3.5 4H9a3 3 0 0 1 3 3v12a2.5 2.5 0 0 0-2.5-2.5H3.5A1.5 1.5 0 0 1 2 15V5.5z"/><path d="M12 7a3 3 0 0 1 3-3h5.5A1.5 1.5 0 0 1 22 5.5V10"/><circle cx="17.5" cy="15.5" r="3"/><path d="m19.7 17.7 2.3 2.3"/>',
         default             => '<circle cx="12" cy="12" r="8"/>',
     };
