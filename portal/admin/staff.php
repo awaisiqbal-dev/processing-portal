@@ -87,7 +87,7 @@ if (is_post()) {
         redirect('admin/staff.php#system');
     }
     if ($action === 'mail_test' && $isSuper) {
-        [$ok, $err] = send_mail((string)($u['email'] ?? '') ?: (string)post('to'), 'Portal email test', "This is a test email from the ScholarshipHive portal.
+        [$ok, $err] = send_mail((string)($u['email'] ?? '') ?: (string)post('to'), 'Portal email test', "This is a test email from the Processing Portal.
 If you can read this, password reset codes will arrive too.");
         flash($ok ? 'Test email sent.' : 'Test email failed: ' . $err, $ok ? 'ok' : 'bad');
         redirect('admin/staff.php#system');
@@ -157,7 +157,7 @@ page_start('Staff and admins', $u, PORTALS[$u['role']]['label']);
   <div class="row-actions" style="margin-top:6px">
     <button type="button" class="btn sm" data-copy-text="<?= h($msg) ?>">📋 Copy login message</button>
     <?php if ($wa): ?><a class="btn sm primary" href="<?= h($wa) ?>" target="_blank" rel="noopener noreferrer">💬 Send on WhatsApp</a><?php endif; ?>
-    <?php if (!empty($cred['email'])): ?><a class="btn sm" href="mailto:<?= h($cred['email']) ?>?subject=<?= rawurlencode('Your ScholarshipHive portal account') ?>&body=<?= rawurlencode($msg) ?>">✉ Email</a><?php endif; ?>
+    <?php if (!empty($cred['email'])): ?><a class="btn sm" href="mailto:<?= h($cred['email']) ?>?subject=<?= rawurlencode('Your Processing Portal account') ?>&body=<?= rawurlencode($msg) ?>">✉ Email</a><?php endif; ?>
   </div>
   <p class="small">The password is shown only once. They choose their own password on first sign-in.</p>
 </div>
@@ -303,7 +303,7 @@ page_start('Staff and admins', $u, PORTALS[$u['role']]['label']);
     <div class="step-h"><span>1</span> Who is it?</div>
     <div class="fields">
       <label class="f"><span>Full name *</span><input name="name" required maxlength="150" value="<?= h($old['name'] ?? '') ?>" placeholder="e.g. Ayesha Khan" data-name-src></label>
-      <label class="f"><span>Email *</span><input type="email" name="email" required maxlength="150" value="<?= h($old['email'] ?? '') ?>" placeholder="name@scholarshiphive.com"></label>
+      <label class="f"><span>Email *</span><input type="email" name="email" required maxlength="150" value="<?= h($old['email'] ?? '') ?>" placeholder="name@example.com"></label>
       <label class="f"><span>WhatsApp number *</span><input type="tel" name="phone" required maxlength="20" value="<?= h($old['phone'] ?? '') ?>" placeholder="0300 1234567" inputmode="tel"></label>
       <label class="f"><span>Username <small class="muted">(for sign-in)</small></span><input name="username" pattern="[a-z0-9._\-]{3,40}" maxlength="40" value="<?= h($old['username'] ?? '') ?>" placeholder="made from the name" autocomplete="off" data-username></label>
       <label class="f"><span>Branch</span><select name="branch" data-branch-select><option value="">—</option><?= branch_options($old['branch'] ?? null, true) ?></select>

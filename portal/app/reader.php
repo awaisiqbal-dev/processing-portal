@@ -730,7 +730,7 @@ function reader_backup_make(?array $actor = null): array {
     $links = q("SELECT l.*, u.name AS university, c.name AS country, p.name AS program FROM ur_links l JOIN ur_universities u ON u.id = l.university_id LEFT JOIN ur_countries c ON c.code = u.country_code LEFT JOIN ur_programs p ON p.id = l.program_id ORDER BY c.name, u.name, p.name")->fetchAll();
     $hist = q("SELECT ch.*, p.name AS program, u.name AS university, us.name AS by_name FROM ur_changes ch JOIN ur_programs p ON p.id = ch.program_id JOIN ur_universities u ON u.id = p.university_id LEFT JOIN users us ON us.id = ch.reviewed_by WHERE ch.detected_at >= ? ORDER BY ch.id", [date('Y-m-01', strtotime('first day of last month'))])->fetchAll();
     $when = date('j M Y, H:i');
-    $sub = fn(int $n, string $what) => 'ScholarshipHive Edutancy · ' . $n . ' ' . $what . ' · backup of ' . $when;
+    $sub = fn(int $n, string $what) => 'Processing Portal · ' . $n . ' ' . $what . ' · backup of ' . $when;
     $bin = xlsx_styled_build([
         ['name' => 'Programmes', 'title' => 'Admissions Reader — programmes', 'subtitle' => $sub(count($progs), 'programmes'),
          'headers' => ['Country', 'University', 'Programme', 'Level', 'Field', 'Language', 'Status', 'Applications open', 'Deadline', 'Application fee', 'CGPA required', 'English', 'Apply link', 'Portal', 'Requirements', 'Notes', 'Last read', 'Last updated'],

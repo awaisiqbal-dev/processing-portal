@@ -80,7 +80,7 @@ function generate_pending_report_pdf(array $officer, array $sum, array $work, ar
     $pdf = new PendingCardsPDF('P', 'mm', 'A4');
     $pdf->reportTitle = 'PENDING REPORT - ' . strtoupper($officer['name']);
     $pdf->reportSubtitle = (($officer['department'] ?? '') === 'frontend' ? 'Front-End' : 'Back-End') . ' processing officer  |  Period ' . fmt_date($from) . ' - ' . fmt_date($to) . '  |  Prepared by ' . $byName;
-    $pdf->footerNotice = 'Confidential - ScholarshipHive Edutancy';
+    $pdf->footerNotice = 'Confidential - Processing Portal';
     $pdf->AliasNbPages();
     $pdf->SetAutoPageBreak(false);
     $pdf->SetMargins(10, 10, 10);

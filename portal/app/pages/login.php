@@ -44,7 +44,7 @@ if (is_post()) {
 }
 $formAction = url('index.php' . (get('next') !== '' ? '?next=' . rawurlencode(get('next')) : ''));
 
-page_start('Sign In · ScholarshipHive Edutancy');
+page_start('Sign In · Processing Portal');
 ?>
 <div class="login">
   <div class="brand-hero" style="flex-direction:column; align-items:flex-start; gap:10px; padding:22px 24px;">
@@ -52,7 +52,7 @@ page_start('Sign In · ScholarshipHive Edutancy');
       <div class="brand-logo-wrap" style="width:52px; height:52px;"><?= brand_logo_svg(52) ?></div>
       <div>
         <div style="font-family:var(--f-serif); font-weight:700; font-size:21px; color:#FFFFFF; line-height:1.15;">
-          ScholarshipHive <span style="font-style:italic; font-weight:400; color:#74C3E4;">Edutancy</span>
+          Processing <span style="font-style:italic; font-weight:400; color:#74C3E4;">Portal</span>
         </div>
         <div style="font-size:12px; color:#E8EDF2; font-weight:600; margin-top:2px;">
           Global Education, Scholarships &amp; Admissions Ecosystem

@@ -135,7 +135,7 @@ page_start($t['name'] . ' · Team', $u, PORTALS[$u['role']]['label']);
   <div class="row-actions" style="margin-top:6px">
     <button type="button" class="btn sm" data-copy-text="<?= h($msg) ?>">📋 Copy login message</button>
     <?php if ($wl): ?><a class="btn sm primary" href="<?= h($wl) ?>" target="_blank" rel="noopener noreferrer">💬 Send on WhatsApp</a><?php endif; ?>
-    <?php if (!empty($cred['email'])): ?><a class="btn sm" href="mailto:<?= h($cred['email']) ?>?subject=<?= rawurlencode('Your ScholarshipHive portal password') ?>&body=<?= rawurlencode($msg) ?>">✉ Email</a><?php endif; ?>
+    <?php if (!empty($cred['email'])): ?><a class="btn sm" href="mailto:<?= h($cred['email']) ?>?subject=<?= rawurlencode('Your Processing Portal password') ?>&body=<?= rawurlencode($msg) ?>">✉ Email</a><?php endif; ?>
   </div>
   <p class="small">Shown only once.</p>
 </div>

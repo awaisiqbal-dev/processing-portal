@@ -181,7 +181,7 @@ page_start($preview ? 'Student portal preview' : 'My file', $u, $portalLabel);
           <span class="avatar"><?= h(user_initials((string)$name)) ?></span>
           <div><b><?= h($name) ?></b><small><?= h($role) ?> · <?= h($what) ?></small></div>
           <div class="sp-person-act">
-            <?php if ($l = $wa($ph, 'Assalam o Alaikum, this is ' . $r['name'] . ' (ScholarshipHive student).')): ?><a class="btn sm" href="<?= h($l) ?>" target="_blank" rel="noopener noreferrer" title="WhatsApp">💬</a><?php endif; ?>
+            <?php if ($l = $wa($ph, 'Assalam o Alaikum, this is ' . $r['name'] . ' (Processing Portal student).')): ?><a class="btn sm" href="<?= h($l) ?>" target="_blank" rel="noopener noreferrer" title="WhatsApp">💬</a><?php endif; ?>
             <?php if ($em): ?><a class="btn sm" href="mailto:<?= h($em) ?>" title="Email">✉</a><?php endif; ?>
           </div>
         </div>

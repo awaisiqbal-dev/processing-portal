@@ -204,7 +204,7 @@ function backup_build(array $u, bool $withVideos): array {
     }
     // 5. README
     $readme = [
-        'ScholarshipHive Edutancy — PMS Portal full backup', 'Made: ' . date('j M Y, H:i') . ' by ' . $u['name'], '',
+        'Processing Portal — PMS Portal full backup', 'Made: ' . date('j M Y, H:i') . ' by ' . $u['name'], '',
         'database/portal.sqlite      Complete database (all students, remarks, payments, applications, staff, settings).',
         '                            To restore: replace the portal database with this file (ask your developer).',
         'spreadsheets/PMS_data.xlsx  The same data as Excel sheets: Students, Remarks, Payments, Applications, Documents, Journey, Staff.',

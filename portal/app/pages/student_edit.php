@@ -938,7 +938,7 @@ page_start($isNew ? "Add {$activeCountry} Student" : $r['name'], $u, PORTALS[$u[
       $dsPct = (int)round($dsInfo['in_hand'] / max(1, $dsInfo['required']) * 100);
       $dsMsg = "Assalam o Alaikum " . ($r['name'] ?? '') . ",\nFor your " . ($r['country'] ?? '') . " file, please share the following documents:\n"
              . implode("\n", array_map(fn($x) => '• ' . $x, $dsInfo['missing']))
-             . "\n\nRegards,\n" . $u['name'] . "\nScholarshipHive Edutancy";
+             . "\n\nRegards,\n" . $u['name'] . "\nProcessing Portal";
       $dsWa = preg_replace('/\D+/', '', (string)($r['contact_number'] ?? ''));
       if (str_starts_with($dsWa, '0')) $dsWa = '92' . substr($dsWa, 1);
     ?>

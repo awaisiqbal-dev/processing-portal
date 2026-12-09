@@ -68,7 +68,7 @@ function mail_settings(): array {
     return [
         'host' => $g('SMTP_HOST', 'smtp_host'), 'port' => (int)$g('SMTP_PORT', 'smtp_port', '465'),
         'user' => $g('SMTP_USER', 'smtp_user'), 'pass' => $g('SMTP_PASS', 'smtp_pass'),
-        'from' => $g('SMTP_FROM', 'smtp_from'), 'from_name' => $g('SMTP_FROM_NAME', 'smtp_from_name', 'ScholarshipHive Portal'),
+        'from' => $g('SMTP_FROM', 'smtp_from'), 'from_name' => $g('SMTP_FROM_NAME', 'smtp_from_name', 'Processing Portal'),
         'secure' => strtolower($g('SMTP_SECURE', 'smtp_secure', 'ssl')),
     ];
 }
@@ -182,7 +182,7 @@ function approve_password_reset(array $actor, int $requestId): array {
     if (!mail_ready()) return [false, 'Email is not set up yet. Set it up under Team → System → Email, or give a temporary password instead.'];
     $code = (string)random_int(100000, 999999);
     $exp = date('Y-m-d H:i:s', time() + RESET_CODE_MINUTES * 60);
-    $txt = "Assalam o Alaikum {$r['name']},\n\nYour password reset was approved.\nYour code: {$code}\n\nOpen " . absolute_url('forgot_password.php?step=code') . " and enter your username and this code within " . RESET_CODE_MINUTES . " minutes.\nIf you did not ask for this, ignore this email and tell the admin.\n\nScholarshipHive Edutancy";
+    $txt = "Assalam o Alaikum {$r['name']},\n\nYour password reset was approved.\nYour code: {$code}\n\nOpen " . absolute_url('forgot_password.php?step=code') . " and enter your username and this code within " . RESET_CODE_MINUTES . " minutes.\nIf you did not ask for this, ignore this email and tell the admin.\n\nProcessing Portal";
     $html = '<div style="font-family:Arial,sans-serif;max-width:480px"><p>Assalam o Alaikum ' . h($r['name']) . ',</p><p>Your password reset was approved. Your code:</p>'
           . '<p style="font-size:28px;letter-spacing:6px;font-weight:bold;background:#f1f5f9;padding:12px 16px;border-radius:10px;display:inline-block">' . $code . '</p>'
           . '<p>Open <a href="' . h(absolute_url('forgot_password.php?step=code')) . '">the reset page</a> and enter your username and this code within ' . RESET_CODE_MINUTES . ' minutes.</p><p style="color:#64748b">If you did not ask for this, ignore this email and tell the admin.</p></div>';

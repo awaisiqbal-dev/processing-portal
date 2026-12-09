@@ -151,7 +151,7 @@ function theme_toggle_btn(): string {
 }
 
 /**
- * Official ScholarshipHive Edutancy Emblem (Shield + Graduation Cap + Honeycomb Hive).
+ * Official Processing Portal Emblem (Shield + Graduation Cap).
  */
 function brand_logo_svg(int $size = 42): string {
     return '<svg xmlns="http://www.w3.org/2000/svg" width="' . $size . '" height="' . $size . '" viewBox="0 0 64 64" fill="none" aria-hidden="true">'
@@ -175,13 +175,13 @@ function brand_logo_svg(int $size = 42): string {
 }
 
 /**
- * Brand Wordmark HTML ("ScholarshipHive" strong serif + "Edutancy" italic serif).
+ * Brand Wordmark HTML ("Processing" strong serif + "Portal" italic serif).
  */
 function brand_lockup_html(string $subtitle = ''): string {
     $sub = $subtitle !== '' ? $subtitle : 'Global Education & Processing Portal';
     return '<div class="brand-logo-wrap">' . brand_logo_svg(42) . '</div>'
          . '<div>'
-         . '<div class="app">ScholarshipHive<span class="edutancy">Edutancy</span></div>'
+         . '<div class="app">Processing<span class="portal-word">Portal</span></div>'
          . '<small>' . h($sub) . '</small>'
          . '</div>';
 }
@@ -466,7 +466,7 @@ function assistant_widget(): void {
   <section id="ai-panel" class="ai-panel" role="dialog" aria-label="<?= h($bot) ?> — portal assistant" hidden>
     <header class="ai-head">
       <div class="ai-face" aria-hidden="true"><img src="<?= h($avatar) ?>" alt="" width="46" height="46"></div>
-      <div class="ai-title"><b><?= h($bot) ?> <span class="ai-badge">ScholarshipHive</span></b><small><span class="ai-dot"></span><span class="ai-status">Online</span></small></div>
+      <div class="ai-title"><b><?= h($bot) ?> <span class="ai-badge">Processing Portal</span></b><small><span class="ai-dot"></span><span class="ai-status">Online</span></small></div>
       <div class="ai-head-btns">
         <button type="button" class="ai-icon" data-ai="voice" aria-pressed="false" title="Read replies aloud" aria-label="Read replies aloud"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg></button>
         <button type="button" class="ai-icon" data-ai="expand" title="Expand" aria-label="Expand"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M4 4h6v2H7.4l3.3 3.3-1.4 1.4L6 7.4V10H4zm16 0v6h-2V7.4l-3.3 3.3-1.4-1.4L16.6 6H14V4zM4 20v-6h2v2.6l3.3-3.3 1.4 1.4L7.4 18H10v2zm16 0h-6v-2h2.6l-3.3-3.3 1.4-1.4 3.3 3.3V14h2z"/></svg></button>

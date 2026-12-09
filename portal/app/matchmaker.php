@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * Match Maker — which universities / programmes in the catalogue fit a student.
  *
- * The rules come from "ScholarshipHive Match Maker V1" (Python, phases 1 – 4.5.7.4: normalize.py, eligibility.py,
+ * The rules come from "Match Maker V1" (Python, phases 1 – 4.5.7.4: normalize.py, eligibility.py,
  * intelligence.py, automatic_rules.py, premium_match.py, catalogue457.py) and are carried over here so the Match
  * Maker runs inside the portal, on the portal's own data, behind the portal's own logins:
  *

@@ -143,7 +143,7 @@ function pending_share_text(array $officer, array $sum, array $work, array $rows
     }
     if (count($pending) > $maxStudents) $lines[] = '…and ' . (count($pending) - $maxStudents) . ' more (see full report).';
     $lines[] = '';
-    $lines[] = 'Please update these files and add a remark on each. — ScholarshipHive Edutancy';
+    $lines[] = 'Please update these files and add a remark on each. — Processing Portal';
     return implode("\n", $lines);
 }
 

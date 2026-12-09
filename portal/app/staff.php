@@ -213,7 +213,7 @@ function wa_link(?string $phone, string $text = ''): ?string {
 
 /** Ready-to-send login message for a new person / a password reset. */
 function login_message(string $name, string $username, string $password): string {
-    return "Assalam o Alaikum {$name},\n\nYour ScholarshipHive processing portal account is ready.\n"
+    return "Assalam o Alaikum {$name},\n\nYour Processing Portal account is ready.\n"
          . "Portal: " . absolute_url('index.php') . "\nUsername: {$username}\nTemporary password: {$password}\n\n"
          . "You will be asked to set your own password the first time you sign in. Please do not share it.\n";
 }

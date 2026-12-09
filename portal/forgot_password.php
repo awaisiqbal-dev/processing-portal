@@ -17,7 +17,7 @@ if (is_post()) {
         $error = $res;
     }
 }
-page_start('Forgot password · ScholarshipHive Edutancy');
+page_start('Forgot password · Processing Portal');
 ?>
 <div class="narrow auth-narrow">
 <section class="panel">

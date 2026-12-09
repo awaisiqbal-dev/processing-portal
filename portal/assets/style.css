@@ -1,5 +1,5 @@
 /* ==========================================================================
-   ScholarshipHive Edutancy — Brand Design System v1.0
+   Processing Portal — Brand Design System v1.0
    Primary Brand Colors:
      - Deep Academic Blue: #0F5D9E (Primary branding, authority, headers)
      - Trust Blue:         #1392CB (CTAs, highlights, interactive hovers)
@@ -306,14 +306,14 @@ header.top {
   letter-spacing: -0.01em;
   line-height: 1.15;
 }
-.brand .app .edutancy {
+.brand .app .portal-word {
   font-family: var(--f-serif);
   font-style: italic;
   font-weight: 400;
   color: #1392CB;
   margin-left: 3px;
 }
-:root[data-theme="dark"] .brand .app .edutancy {
+:root[data-theme="dark"] .brand .app .portal-word {
   color: #74C3E4;
 }
 .brand small {

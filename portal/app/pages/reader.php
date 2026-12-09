@@ -155,7 +155,7 @@ if ($view === 'programs' && get('export') === 'xlsx') {
     $title = 'Admissions Reader — ' . ($f['country'] ? $countries[$f['country']] : 'all your countries');
     log_action('Admissions Reader: downloaded Excel (' . count($rows) . ' programmes)');
     if (xlsx_styled_download('admissions-reader-' . strtolower($f['country'] ?: 'all') . '-' . date('Y-m-d') . '.xlsx', [[
-        'name' => 'Programmes', 'title' => $title, 'subtitle' => 'ScholarshipHive Edutancy · ' . count($rows) . ' programmes · exported ' . date('j M Y, H:i') . ' by ' . $u['name'],
+        'name' => 'Programmes', 'title' => $title, 'subtitle' => 'Processing Portal · ' . count($rows) . ' programmes · exported ' . date('j M Y, H:i') . ' by ' . $u['name'],
         'groups' => [['University', 3], ['Programme', 4], ['Admission criteria', 6], ['Links & notes', 4]],
         'headers' => ['Country', 'University', 'City', 'Programme', 'Level', 'Field', 'Language', 'Status', 'Applications open', 'Deadline', 'Application fee', 'CGPA required', 'English', 'Apply link', 'Requirements', 'Notes', 'Last read'],
         'rows' => $out, 'freeze_cols' => 4, 'wrap' => [3, 14, 15], 'text_cols' => array_fill(0, 17, true)]])) exit;

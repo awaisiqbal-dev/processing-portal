@@ -13,7 +13,7 @@ if (is_post() && $req) {
     if ($ok) { flash($msg); redirect('index.php'); }
     $error = $msg;
 }
-page_start('Set a new password · ScholarshipHive Edutancy');
+page_start('Set a new password · Processing Portal');
 ?>
 <div class="narrow auth-narrow">
 <section class="panel">

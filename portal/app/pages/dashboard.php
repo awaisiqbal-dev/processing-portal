@@ -76,7 +76,7 @@ if ($u['role'] === 'counselor') {
 
     <div class="brand-hero" style="margin-bottom:1.25rem;">
       <div>
-        <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.08em; color:#74C3E4; margin-bottom:2px;">ScholarshipHive Edutancy · Counselor Advisory</div>
+        <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.08em; color:#74C3E4; margin-bottom:2px;">Processing Portal · Counselor Advisory</div>
         <h1>Welcome, <?= h($u['name']) ?></h1>
         <p>Monitor your assigned students, track pending documents &amp; stages, upload signed consent forms, and add counselor remarks.</p>
         <div class="brand-promise">“Guiding every student's journey with clarity, honesty, and expertise.”</div>
@@ -247,7 +247,7 @@ page_start('Dashboard', $u, PORTALS[$u['role']]['label']);
 <div class="brand-hero">
   <div>
     <div style="font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.08em; color:#74C3E4; margin-bottom:3px;">
-      ScholarshipHive Edutancy · <?= h(PORTALS[$u['role']]['label']) ?>
+      Processing Portal · <?= h(PORTALS[$u['role']]['label']) ?>
     </div>
     <h1><?= $admin ? 'Global Operations & Team Overview' : 'Welcome, ' . h($u['name']) ?></h1>
     <p>Empowering ambitious students to unlock global education opportunities through trusted guidance and scholarship expertise.</p>

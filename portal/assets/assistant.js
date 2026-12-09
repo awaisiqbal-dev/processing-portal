@@ -67,7 +67,7 @@
     var w = document.createElement('div'); w.className = 'ai-welcome';
     w.innerHTML = '<img class="ai-hero" src="' + esc(hero) + '" alt="">' +
       '<h3>Hello' + (firstName ? ', ' + esc(firstName) : '') + '</h3>' +
-      '<p>I am <b>' + esc(botName) + '</b>, the ScholarshipHive portal assistant. Ask about your students, pending work or reports, or say <i>"Open my sheet"</i>. You can type or use the microphone.</p>';
+      '<p>I am <b>' + esc(botName) + '</b>, the Processing Portal assistant. Ask about your students, pending work or reports, or say <i>"Open my sheet"</i>. You can type or use the microphone.</p>';
     var c = document.createElement('div'); c.className = 'ai-chips';
     chips.forEach(function (t) {
       var ico = Array.isArray(t) ? t[0] : '💬', txt = Array.isArray(t) ? t[1] : t;

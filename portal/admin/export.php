@@ -60,7 +60,7 @@ if (get('format') === 'xlsx') {
         foreach ($count($col) as $k => $n) $sumRows[] = ['   ' . $k, $n];
     }
     $who = $officerFilter === 'none' ? 'Unassigned students' : ($officerFilter !== '' && !empty($officerRow['name']) ? 'Students — ' . $officerRow['name'] : 'All students');
-    $sub = 'ScholarshipHive Edutancy · exported ' . date('j M Y, H:i') . ' by ' . $u['name'] . ' · ' . count($rows) . ' student' . (count($rows) === 1 ? '' : 's');
+    $sub = 'Processing Portal · exported ' . date('j M Y, H:i') . ' by ' . $u['name'] . ' · ' . count($rows) . ' student' . (count($rows) === 1 ? '' : 's');
     $file = 'students-' . $officerName . date('Y-m-d') . '.xlsx';
     if (xlsx_styled_download($file, [
         ['name' => 'Students', 'title' => $who, 'subtitle' => $sub, 'groups' => $groups, 'headers' => array_map(fn($c) => $label[$c] ?? $c, $xCols),

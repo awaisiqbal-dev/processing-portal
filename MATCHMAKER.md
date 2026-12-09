@@ -20,7 +20,7 @@ student_match_profiles ──┘   (OCR'd documents, migration 031)             
 
 * **Read only.** Matching never changes a student or a programme and never calls the internet or an AI. Only the
   **➕ Shortlist** button writes (one row in `student_applications`, status *Shortlisted*, logged in the activity log).
-* **Conservative** (rules carried over from *ScholarshipHive Match Maker V1*, phases 1 – 4.5.7.4): a requirement the student
+* **Conservative** (rules carried over from *Match Maker V1*, phases 1 – 4.5.7.4): a requirement the student
   clearly misses (CGPA below the minimum on the same scale, IELTS below the only IELTS option) removes the programme;
   anything unclear stays visible with what to check. Grades are never converted between the 4.0 scale and percentages.
 * **Ready** needs: public university (type saved in the Reader), status OPEN, today inside the saved opening–deadline

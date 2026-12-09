@@ -34,7 +34,7 @@ function csv_cell($val): string {
 class PortalReportPDF extends FPDF {
     public string $reportTitle = 'REPORT';
     public string $reportSubtitle = '';
-    public string $footerNotice = 'Confidential · ScholarshipHive Edutancy';
+    public string $footerNotice = 'Confidential · Processing Portal';
     public string $generatedAt = '';
     
     function KeyValueRow(string $k1, string $v1, string $k2 = '', string $v2 = ''): void {
@@ -44,7 +44,7 @@ class PortalReportPDF extends FPDF {
     function Header(): void {
         $this->SetFont('Arial', 'B', 13);
         $this->SetTextColor(18, 48, 75); // Dark Navy #12304B
-        $this->Cell(120, 7, pdf_text('SCHOLARSHIPHIVE EDUTANCY'), 0, 0, 'L');
+        $this->Cell(120, 7, pdf_text('PROCESSING PORTAL'), 0, 0, 'L');
         $this->SetFont('Arial', '', 8);
         $this->SetTextColor(74, 101, 128);
         $this->Cell(0, 7, pdf_text('Generated: ' . date('d/m/Y H:i')), 0, 1, 'R');

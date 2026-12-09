@@ -162,7 +162,7 @@ function xlsx_styled_build(array $sheets): string {
     $wb = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
         . '<bookViews><workbookView activeTab="0"/></bookViews><sheets>' . $wbSheets . '</sheets>' . ($defined ? '<definedNames>' . $defined . '</definedNames>' : '') . '</workbook>';
     $core = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
-        . '<dc:title>' . xlsx_text((string)($sheets[0]['title'] ?? 'Export')) . '</dc:title><dc:creator>ScholarshipHive Edutancy</dc:creator>'
+        . '<dc:title>' . xlsx_text((string)($sheets[0]['title'] ?? 'Export')) . '</dc:title><dc:creator>Processing Portal</dc:creator>'
         . '<dcterms:created xsi:type="dcterms:W3CDTF">' . gmdate('Y-m-d\TH:i:s\Z') . '</dcterms:created></cp:coreProperties>';
 
     $tmp = tempnam(sys_get_temp_dir(), 'xlsx');
